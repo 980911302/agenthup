@@ -66,7 +66,7 @@ agenthub-chat-sdk/
 └─ .github/workflows/release.yml   tag v* → build → npm publish(公网)
 ```
 
-- 包名建议 `@agenthub/chat`(发布前先到 npm 查 scope 可用性,备选 `agenthub-chat`)。
+- 包名定稿 **`@agenthub-cloud/chat`**(2026-09-06:发布渠道定为 GitHub Packages 私有包,scope 必须等于 GitHub 组织名;`agenthub` 组织名已被占用,故建 `agenthub-cloud` 组织承载仓库与包)。
 - 主入口零运行时依赖(WebSocket 用浏览器原生);`./vue` 入口 peerDependency `vue`。
 - 版本:semver + conventional commits,tag 触发 GitHub Actions 发布,CHANGELOG 自动生成。
 - 开发期联调:三端用 `npm link` / `pnpm link` 软链本地 SDK 仓库,改 SDK 即时生效;稳定后发版、三端升依赖。三端 Vite 配置预置 `optimizeDeps.exclude` 规避 link 缓存问题。
