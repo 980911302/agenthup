@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import DOMPurify from 'dompurify'
 import { addKb, downloadKbDocBlob, getKbDocPreview, listDesktopKbs, listKbDoc, reprocessKbDoc, uploadKbDoc } from '../api/kb'
-import { toast } from '../utils/confirm'
+import { toast } from '@agenthub-cloud/ui'
 
 const emit = defineEmits(['close'])
 

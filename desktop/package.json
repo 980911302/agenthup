@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@agenthub-cloud/chat": "^0.1.0",
+    "@agenthub-cloud/ui": "^0.1.0",
     "3d-force-graph": "^1.80.0",
     "axios": "^1.13.2",
     "dompurify": "^3.4.12",

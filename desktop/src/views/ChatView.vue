@@ -1,22 +1,22 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import SessionSidebar from '../components/SessionSidebar.vue'
-import ChatBody from '../chat-ui/components/ChatBody.vue'
-import ChatTimeline from '../chat-ui/components/ChatTimeline.vue'
-import ChatWelcome from '../chat-ui/components/ChatWelcome.vue'
-import MessageInput from '../chat-ui/components/MessageInput.vue'
-import WorkspaceDrawer from '../components/WorkspaceDrawer.vue'
+import { SessionSidebar } from '@agenthub-cloud/ui'
+import { ChatBody } from '@agenthub-cloud/ui'
+import { ChatTimeline } from '@agenthub-cloud/ui'
+import { ChatWelcome } from '@agenthub-cloud/ui'
+import { MessageInput } from '@agenthub-cloud/ui'
+import { WorkspaceDrawer } from '@agenthub-cloud/ui'
 import SettingsModal from '../components/SettingsModal.vue'
 import KbView from './KbView.vue'
 import ResourceView from './ResourceView.vue'
 import FilesView from './FilesView.vue'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
-import { useThemeStore } from '../stores/theme'
+import { useTheme } from '@agenthub-cloud/ui'
 import { useChatRun } from '../composables/useChatRun'
 import { buildTurns } from '@agenthub-cloud/chat'
-import { colorOf } from '../utils/ai-palette'
+import { colorOf } from '@agenthub-cloud/ui'
 import { listAllAgent } from '../api/agent'
 import { listModelOptions } from '../api/model'
 import { listSkillOptions } from '../api/skill'
@@ -27,15 +27,15 @@ import {
 import { uploadWorkspaceFile } from '../api/workspace'
 import { getContextUsage, rollbackLastTurn } from '../api/chat'
 import { createProject, deleteProject, getProject, listProject, updateProject } from '../api/project'
-import ProjectDialog from '../components/ProjectDialog.vue'
+import { ProjectDialog } from '@agenthub-cloud/ui'
 import { genId } from '../utils/id'
-import { confirmDanger, toast } from '../utils/confirm'
+import { confirmDanger, toast } from '@agenthub-cloud/ui'
 import { clientTools } from '../lib/chatClient'
 
 const router = useRouter()
 const auth = useAuthStore()
 const chat = useChatStore()
-const theme = useThemeStore()
+const theme = useTheme()
 
 const currentMainView = ref('chat') // 'chat' | 'files' | 'kb' | 'resources'
 const sidebarCollapsed = ref(false)
@@ -850,7 +850,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
-@use '../chat-ui/ai-tokens.scss' as *;
+@use '../styles/ai-tokens.scss' as *;
 
 .chat {
   height: 100%;

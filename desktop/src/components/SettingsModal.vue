@@ -3,9 +3,9 @@ import { computed, reactive, ref, toRef, watch } from 'vue'
 import { getUserProfile, updateUserProfile, updateUserPwd, uploadAvatar } from '../api/user'
 import { getMyUsageStats } from '../api/stat'
 import { useAuthStore } from '../stores/auth'
-import { useThemeStore } from '../stores/theme'
-import { confirmDanger, toast } from '../utils/confirm'
-import { useDialogLifecycle } from '../composables/useDialogLifecycle'
+import { useTheme } from '@agenthub-cloud/ui'
+import { confirmDanger, toast } from '@agenthub-cloud/ui'
+import { useDialogLifecycle } from '@agenthub-cloud/ui'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -15,7 +15,7 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const auth = useAuthStore()
-const theme = useThemeStore()
+const theme = useTheme()
 
 const currentTab = ref('profile')
 const settingsRoot = ref(null)

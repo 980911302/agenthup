@@ -50,8 +50,8 @@
 import { computed, h, ref, watch } from 'vue'
 import { downloadUserFileBlob, getUserFilePreviewUrl, readUserFileText } from '../api/userFile'
 import { fileIconFor, isPreviewableText } from '../utils/fileKind'
-import AppPageLoader from './AppPageLoader.vue'
-import MarkdownContent from '../chat-ui/components/MarkdownContent.vue'
+import { AppPageLoader } from '@agenthub-cloud/ui'
+import { MarkdownContent } from '@agenthub-cloud/ui'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },

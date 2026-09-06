@@ -2,16 +2,16 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getCodeImg } from '../api/auth'
-import AuthHeroBackdrop from '../components/AuthHeroBackdrop.vue'
+import { AuthHeroBackdrop } from '@agenthub-cloud/ui'
 import logoMark from '../assets/agenthub-logo-mark.svg'
 import { useAuthStore } from '../stores/auth'
-import { useThemeStore } from '../stores/theme'
-import { toast } from '../utils/confirm'
+import { useTheme } from '@agenthub-cloud/ui'
+import { toast } from '@agenthub-cloud/ui'
 
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
-const theme = useThemeStore()
+const theme = useTheme()
 
 const form = reactive({
   username: '',

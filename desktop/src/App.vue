@@ -1,11 +1,11 @@
 <script setup>
 import { onMounted } from 'vue'
-import AppToast from './components/AppToast.vue'
-import AppConfirm from './components/AppConfirm.vue'
-import AppPageLoader from './components/AppPageLoader.vue'
-import { useThemeStore } from './stores/theme'
+import { AppToast } from '@agenthub-cloud/ui'
+import { AppConfirm } from '@agenthub-cloud/ui'
+import { AppPageLoader } from '@agenthub-cloud/ui'
+import { useTheme } from '@agenthub-cloud/ui'
 
-const theme = useThemeStore()
+const theme = useTheme()
 
 onMounted(() => {
   theme.initTheme()

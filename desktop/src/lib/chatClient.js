@@ -2,7 +2,7 @@
 import { createChatClient, createClientToolRegistry } from '@agenthub-cloud/chat'
 import request from '../api/request'
 import { getToken } from '../utils/auth'
-import { toast } from '../utils/confirm'
+import { toast } from '@agenthub-cloud/ui'
 
 export const client = createChatClient({
   http: request,

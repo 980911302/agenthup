@@ -191,9 +191,9 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 
 import DOMPurify from 'dompurify'
 import { addKb, delKb, delKbDoc, downloadKbDocBlob, getKbDocPreview, getKbDocument, graphDocs, listDesktopKbs, listKbDoc, renameKbDoc, reprocessKbDoc, subscribeKbDocumentEvents, updateKb, uploadKbDoc } from '../api/kb'
 import { useAuthStore } from '../stores/auth'
-import { confirmDanger, toast } from '../utils/confirm'
-import AppPageLoader from '../components/AppPageLoader.vue'
-import { useDialogLifecycle } from '../composables/useDialogLifecycle'
+import { confirmDanger, toast } from '@agenthub-cloud/ui'
+import { AppPageLoader } from '@agenthub-cloud/ui'
+import { useDialogLifecycle } from '@agenthub-cloud/ui'
 
 const emit = defineEmits(['open-chat', 'kbs-changed'])
 const KnowledgeGraphViewer = defineAsyncComponent(() => import('../components/KnowledgeGraphViewer.vue'))

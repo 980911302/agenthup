@@ -137,8 +137,8 @@ import {
   downloadUserFileBlob
 } from '../api/userFile'
 import { fileIconFor, fileKindLabel } from '../utils/fileKind'
-import { confirmDanger, toast } from '../utils/confirm'
-import AppPageLoader from '../components/AppPageLoader.vue'
+import { confirmDanger, toast } from '@agenthub-cloud/ui'
+import { AppPageLoader } from '@agenthub-cloud/ui'
 import UserFilePreviewModal from '../components/UserFilePreviewModal.vue'
 
 const emit = defineEmits(['open-chat'])

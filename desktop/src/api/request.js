@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { getToken, removeToken } from '../utils/auth'
-import { toast } from '../utils/confirm'
+import { toast } from '@agenthub-cloud/ui'
 
 async function goLogin(redirect) {
   const { default: router } = await import('../router')

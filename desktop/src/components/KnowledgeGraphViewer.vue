@@ -68,7 +68,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import ForceGraph3D from '3d-force-graph'
 import SpriteText from 'three-spritetext'
 import { graphEntityDetail, graphExplore, graphRelationDetail } from '../api/kb'
-import { useThemeStore } from '../stores/theme'
+import { useTheme } from '@agenthub-cloud/ui'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -77,7 +77,7 @@ const props = defineProps({
   docName: { type: String, default: '' }
 })
 const emit = defineEmits(['update:open'])
-const theme = useThemeStore()
+const theme = useTheme()
 const title = computed(() => props.docId ? '文件知识图谱' : '知识库图谱')
 const query = ref('')
 const depth = ref(1)

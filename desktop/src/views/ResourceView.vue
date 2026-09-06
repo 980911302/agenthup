@@ -171,9 +171,9 @@
 <script setup>
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
 import { addSkill, delSkill, delSkillFile, getSkill, listDesktopSkills, listSkillFiles, updateSkill, uploadSkillFile } from '../api/skill'
-import { confirmDanger, toast } from '../utils/confirm'
-import AppPageLoader from '../components/AppPageLoader.vue'
-import { useDialogLifecycle } from '../composables/useDialogLifecycle'
+import { confirmDanger, toast } from '@agenthub-cloud/ui'
+import { AppPageLoader } from '@agenthub-cloud/ui'
+import { useDialogLifecycle } from '@agenthub-cloud/ui'
 
 const emit = defineEmits(['open-chat', 'use-skill', 'skills-changed'])
 
