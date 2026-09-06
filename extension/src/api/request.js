@@ -1,7 +1,7 @@
 /** 协议层副本：desktop/src/api/request.js。VITE_APP_BASE_API 必须是绝对地址。 */
 import axios from 'axios'
 import { getToken, hydrateToken, removeToken } from '../utils/auth'
-import { toast } from '../utils/confirm'
+import { toast } from '@agenthub-cloud/ui'
 
 async function goLogin(redirect) {
   const { getAppRouter } = await import('../router')

@@ -1,6 +1,6 @@
 import { defineClientTool } from '../chat/clientTools'
 import { uploadWorkspaceFile } from '../api/workspace'
-import { confirmDanger } from '../utils/confirm'
+import { confirmDanger } from '@agenthub-cloud/ui'
 import { shouldConfirm } from '../utils/confirmPolicy'
 
 const UNSUPPORTED = '该页面类型不支持读取（chrome://、扩展商店、PDF 查看器等无法注入脚本）'

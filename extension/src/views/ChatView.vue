@@ -1,18 +1,18 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import SessionSidebar from '../components/SessionSidebar.vue'
-import ChatBody from '../chat-ui/components/ChatBody.vue'
-import ChatWelcome from '../chat-ui/components/ChatWelcome.vue'
-import MessageInput from '../chat-ui/components/MessageInput.vue'
-import WorkspaceDrawer from '../components/WorkspaceDrawer.vue'
-import ProjectDialog from '../components/ProjectDialog.vue'
+import { SessionSidebar } from '@agenthub-cloud/ui'
+import { ChatBody } from '@agenthub-cloud/ui'
+import { ChatWelcome } from '@agenthub-cloud/ui'
+import { MessageInput } from '@agenthub-cloud/ui'
+import { WorkspaceDrawer } from '@agenthub-cloud/ui'
+import { ProjectDialog } from '@agenthub-cloud/ui'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
-import { useThemeStore } from '../stores/theme'
+import { useTheme } from '@agenthub-cloud/ui'
 import { useChatRun } from '../composables/useChatRun'
 import { buildTurns } from '@agenthub-cloud/chat'
-import { colorOf } from '../utils/ai-palette'
+import { colorOf } from '@agenthub-cloud/ui'
 import { listAllAgent } from '../api/agent'
 import { listModelOptions } from '../api/model'
 import {
@@ -22,13 +22,13 @@ import { createProject, deleteProject, getProject, listProject, updateProject } 
 import { uploadWorkspaceFile } from '../api/workspace'
 import { getContextUsage, rollbackLastTurn } from '../api/chat'
 import { genId } from '../utils/id'
-import { confirmDanger, toast } from '../utils/confirm'
+import { confirmDanger, toast } from '@agenthub-cloud/ui'
 import { declare as declareClientTools } from '../chat/clientTools'
 
 const router = useRouter()
 const auth = useAuthStore()
 const chat = useChatStore()
-const theme = useThemeStore()
+const theme = useTheme()
 
 const currentMainView = ref('chat')
 const sidebarCollapsed = ref(true)
@@ -653,6 +653,7 @@ onBeforeUnmount(() => {
       :projects="projects"
       :project-sessions="projectSessions"
       :expanded-project-ids="expandedProjectIds"
+      :show-app-entries="false"
       @new="newConversation()"
       @switch="switchSession"
       @delete="deleteSession"
@@ -745,6 +746,7 @@ onBeforeUnmount(() => {
                 :current-agent="null"
                 :agent-color="agentColor"
                 :user="auth.user"
+                :show-agent-badge="true"
                 @use-prompt="usePrompt"
               >
                 <template #input>
@@ -825,7 +827,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
-@use '../chat-ui/ai-tokens.scss' as *;
+@use '../styles/ai-tokens.scss' as *;
 
 .chat {
   height: 100%;
