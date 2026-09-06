@@ -1,7 +1,7 @@
 # AgentHub UI Kit 设计文档
 
 > 日期:2026-09-06
-> 状态:设计已确认(两节均经用户逐节确认),待写实施计划
+> 状态:阶段 2 已落地(组件库 v0.1.0 已发布,30 条差异决策记录见 agenthub-ui 仓 docs/divergence-log.md);阶段 3-5(desktop/extension/ruoyi 接入)待实施
 > 前置:聊天协议 SDK 已发布(`@agenthub-cloud/chat@0.1.0`,GitHub Packages 私有),规格见 `2026-09-05-chat-sdk-design.md`
 > 用户原话锚点:「三套弄成一套标准」「功能(不含 UI)最完善的是插件,UI 最完善的是 desktop,把里面的 UI 拆成组件」
 
