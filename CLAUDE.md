@@ -14,6 +14,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - AI 框架:Spring AI 1.1.5(BOM 导入)**但不用任何 `spring.ai.*` 自动配置**——模型由工厂按 DB 渠道在运行时动态构造
 - 前端:Vue 3 + Element Plus + Vite(`ruoyi-ui/`)
 - 浏览器插件:`extension/`(Chrome MV3 侧边栏「AgentHub」,渠道工具宿主,`@crxjs` + Vue 3,产物 `extension/dist`);桌面端:`desktop/`(Vue 3)
+
+- **三端前端已收敛为「薄壳 + 两个私有包」**:聊天协议层 `@agenthub-cloud/chat`(WS JSON-RPC 传输/Run 状态机/渠道工具协议/chat REST)、聊天 UI 原子层 `@agenthub-cloud/ui`(聊天表面/会话/工作区组件/设计令牌),均为 GitHub Packages 私有包(装配读用户级 ~/.npmrc 的 read:packages token,CI 用 `PACKAGES_READ_TOKEN` secret)。三端只剩:页面壳 + `src/lib/{chatClient,uiKit}.js` 装配(桥注入)+ 端特有组件(desktop 的 SettingsModal/KbPanel/GraphViewer 等、ruoyi 的 WorkspacePanel/WorkspacePreviewDialog)。**协议/UI 变更改包发版,不要在端内重写**;包源码仓 `agenthub-chat-sdk`/`agenthub-ui`(同组织),UI 差异取舍记录在 agenthub-ui `docs/divergence-log.md`;宿主令牌副本(desktop/extension/ruoyi 各自的 ai-tokens.scss)以库内 tokens 为权威源。
 - 官网落地页:`website/`(React 19 + Vite 8 + TypeScript,Framer Motion / Lucide / Three.js,独立于 Maven 与主前端)
 - 主库 MySQL 8(`ai_*` + `sys_*`);知识库 PostgreSQL 14+ + pgvector(`kb_*` + 长期记忆 `mem_vector_*`);Redis(Run 事件总线 / 缓存);文件系统(`./agent-java/ai/` 工作区与上下文);S3 兼容对象存储(个人文件 `ai_user_file`,可选,默认关闭)
 - 数据库双源见 `ruoyi-admin/src/main/resources/application-druid.yml`;AI 配置集中在 `application-ai.yml`(由 `application.yml` 经 `spring.config.import` 无条件引入)
