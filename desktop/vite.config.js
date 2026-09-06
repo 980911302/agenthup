@@ -2,7 +2,6 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import path from 'path'
 import fs from 'fs'
-import crypto from 'crypto'
 
 const backend = 'http://localhost:8080'
 const proxy = {
@@ -30,10 +29,11 @@ const proxy = {
 }
 
 function clientToolsVersion() {
+  // 工具定义已收敛到 @agenthub-cloud/chat(desktop 零注册,空清单不声明)。
+  // capabilitiesVersion 随 desktop/SDK 版本变化,不再哈希已删除的本地工具文件。
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'))
-  const src = fs.readFileSync(path.resolve(__dirname, 'src/chat/clientTools.js'), 'utf8')
-  const hash = crypto.createHash('sha256').update(src).digest('hex').slice(0, 8)
-  return pkg.version + '+' + hash
+  const sdk = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'node_modules/@agenthub-cloud/chat/package.json'), 'utf8'))
+  return pkg.version + '+' + sdk.version
 }
 
 export default defineConfig({
