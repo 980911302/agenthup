@@ -14,6 +14,12 @@ importers:
       3d-force-graph:
         specifier: ^1.80.0
         version: 1.80.0
+      '@agenthub-cloud/chat':
+        specifier: ^0.1.0
+        version: 0.1.0(vue@3.5.26)
+      '@agenthub-cloud/ui':
+        specifier: ^0.1.1
+        version: 0.1.1(@agenthub-cloud/chat@0.1.0(vue@3.5.26))(vue@3.5.26)
       '@element-plus/icons-vue':
         specifier: 2.3.2
         version: 2.3.2(vue@3.5.26)
@@ -77,6 +83,9 @@ importers:
       sigma:
         specifier: ^3.0.3
         version: 3.0.3(graphology-types@0.24.8)
+      sortablejs:
+        specifier: ^1.15.7
+        version: 1.15.7
       three-spritetext:
         specifier: ^1.10.0
         version: 1.10.0(three@0.185.1)
@@ -120,6 +129,20 @@ packages:
   3d-force-graph@1.80.0:
     resolution: {integrity: sha512-tzI353gW1nXPpnC7VTa3JjMg+3cp77qOLUFO0vucPTfF+q5R6sQsNsIqVTbRIb7RSypn14nBa4yfkOe9ThxASw==}
     engines: {node: '>=12'}
+
+  '@agenthub-cloud/chat@0.1.0':
+    resolution: {integrity: sha512-h/eHG9Dx4bkQuz/rWK1BGujgRQJwUJo3k4G/VmWSW8YQRdpEaZF0RKX40PBEEelcqk4bkHiGhlS9bbchWsuaIQ==, tarball: https://npm.pkg.github.com/download/@agenthub-cloud/chat/0.1.0/9e32ca796e2a20d7948110e5bbf1140b65a30152}
+    peerDependencies:
+      vue: ^3.0.0
+    peerDependenciesMeta:
+      vue:
+        optional: true
+
+  '@agenthub-cloud/ui@0.1.1':
+    resolution: {integrity: sha512-8c+Bf2U5ZHhjwC/fcfI0IVk5ifzGC1OEIksrL40e+pNruBxLwbX+Wogalmly7/b7QXSMvcik86FPz32LtvgECw==, tarball: https://npm.pkg.github.com/download/@agenthub-cloud/ui/0.1.1/1a1318d7a8176e4a8e9c4d91733277211e76ceb8}
+    peerDependencies:
+      '@agenthub-cloud/chat': '>=0.1.0'
+      vue: ^3.0.0
 
   '@antfu/utils@0.7.10':
     resolution: {integrity: sha512-+562v9k4aI80m1+VuMHehNJWLOFjBnXn3tdOitzD0il5b7smkSBal4+a3oKiQTbrwMmN/TBUMDvbdoWDehgOww==}
@@ -2284,6 +2307,9 @@ packages:
   sortablejs@1.14.0:
     resolution: {integrity: sha512-pBXvQCs5/33fdN1/39pPL0NZF20LeRbLQ5jtnheIPN9JQAaufGjKdWduZn4U7wCtVuzKhmRkI0DFYHYRbB2H1w==}
 
+  sortablejs@1.15.7:
+    resolution: {integrity: sha512-Kk8wLQPlS+yi1ZEf48a4+fzHa4yxjC30M/Sr2AnQu+f/MPwvvX9XjZ6OWejiz8crBsLwSq8GHqaxaET7u6ux0A==}
+
   source-map-js@1.2.1:
     resolution: {integrity: sha512-UXWMKhLOwVKb728IUtQPXxfYU+usdybtUrK/8uGE8CQMvrhOpwvzDBwj0QhSL7MQc7vIsISBG8VQ8+IDQxpfQA==}
     engines: {node: '>=0.10.0'}
@@ -2673,6 +2699,17 @@ snapshots:
       three-render-objects: 1.42.0(three@0.185.1)
     transitivePeerDependencies:
       - preact-render-to-string
+
+  '@agenthub-cloud/chat@0.1.0(vue@3.5.26)':
+    optionalDependencies:
+      vue: 3.5.26
+
+  '@agenthub-cloud/ui@0.1.1(@agenthub-cloud/chat@0.1.0(vue@3.5.26))(vue@3.5.26)':
+    dependencies:
+      '@agenthub-cloud/chat': 0.1.0(vue@3.5.26)
+      dompurify: 3.4.13
+      marked: 18.0.9
+      vue: 3.5.26
 
   '@antfu/utils@0.7.10': {}
 
@@ -4895,6 +4932,8 @@ snapshots:
       - supports-color
 
   sortablejs@1.14.0: {}
+
+  sortablejs@1.15.7: {}
 
   source-map-js@1.2.1: {}
 

@@ -1,7 +1,7 @@
 import { ref, computed, provide, getCurrentInstance } from 'vue'
 import { listSession, getSessionTimeline, delSession as apiDelSession } from '@/api/ai/session'
 import { getActiveChatRun, getLatestChatRun } from '@/api/ai/chat'
-import { buildTurns, applyRunStates } from './useTurnBuilder'
+import { buildTurns, applyRunStates } from '@agenthub-cloud/chat'
 
 const LAST_SESSION_KEY = 'ai.chat.lastSessionId'
 /** 时间线每页消息条数:进入会话只渲染最新一页(50 条≈十几轮),滚动到顶再加载更早 */

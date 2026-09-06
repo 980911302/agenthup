@@ -67,7 +67,7 @@ import { ref, computed, watch, getCurrentInstance } from 'vue'
 import { getWorkspaceFile, workspaceFileDownloadUrl } from '@/api/ai/workspace'
 import { getToken } from '@/utils/auth'
 import hljs from 'highlight.js/lib/core'
-import MarkdownContent from './MarkdownContent.vue'
+import { MarkdownContent } from '@agenthub-cloud/ui'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },

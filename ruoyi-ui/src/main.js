@@ -68,6 +68,7 @@ app.component('Editor', Editor)
 
 app.use(router)
 app.use(store)
+initUiBridge()
 app.use(plugins)
 app.use(elementIcons)
 app.component('svg-icon', SvgIcon)

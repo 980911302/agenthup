@@ -1,5 +1,5 @@
 <template>
-  <div class="chat-page">
+  <div class="chat-page ah-scope">
     <!-- 左侧会话列表 -->
     <SessionSidebar
       v-if="!sidebarCollapsed"
@@ -8,6 +8,7 @@
       :loading="sessionLoading"
       :streaming="streaming"
       :session-type="sessionTypeFilter"
+      :show-app-entries="false"
       @new="newConversation"
       @switch="switchSession"
       @delete="delSession"
@@ -98,6 +99,12 @@
     <TracePanel
       v-if="traceVisible"
       :session-id="currentSessionId"
+      :loading="traceLoading"
+      :overview="traceOverview"
+      :current-run="traceCurrentRun"
+      :spans="traceSpans"
+      @open-run="openRunTrace"
+      @back="traceCurrentRun = null; traceSpans = []"
       @close="traceVisible = false"
     />
 
@@ -117,7 +124,7 @@
  */
 import { ref, computed, watch, getCurrentInstance, onMounted } from 'vue'
 import { clearSession, rollbackLastTurn } from '@/api/ai/chat'
-import { getSessionUserMessages, saveSessionKbs } from '@/api/ai/session'
+import { getSessionUserMessages, saveSessionKbs, getSessionTraces, getRunTrace } from '@/api/ai/session'
 import { listKbWorkbench } from '@/api/ai/kb'
 import { uploadWorkspaceFile } from '@/api/ai/workspace'
 import { useChatRun } from './composables/useChatRun'
@@ -125,14 +132,40 @@ import { useSessions } from './composables/useSessions'
 import { useAgent } from './composables/useAgent'
 import { useWorkspace } from './composables/useWorkspace'
 import { useChatMeta } from './composables/useChatMeta'
-import ChatHeader from './components/ChatHeader.vue'
-import ChatBody from './components/ChatBody.vue'
-import ChatTimeline from './components/ChatTimeline.vue'
-import ChatWelcome from './components/ChatWelcome.vue'
-import MessageInput from './components/MessageInput.vue'
-import SessionSidebar from './components/SessionSidebar.vue'
+import { ChatHeader, ChatBody, ChatTimeline, ChatWelcome, MessageInput, SessionSidebar, TracePanel } from '@agenthub-cloud/ui'
 import WorkspacePanel from './components/WorkspacePanel.vue'
-import TracePanel from './components/TracePanel.vue'
+
+/* ---- TracePanel 数据接线(取数逻辑移植自旧 EP 版 TracePanel,组件只渲染) ---- */
+const traceLoading = ref(false)
+const traceOverview = ref([])
+const traceCurrentRun = ref(null)
+const traceSpans = ref([])
+watch(currentSessionId, () => {
+  traceCurrentRun.value = null
+  traceSpans.value = []
+  if (currentSessionId.value) loadTraceOverview()
+})
+async function loadTraceOverview() {
+  if (!currentSessionId.value) return
+  traceLoading.value = true
+  try {
+    const res = await getSessionTraces(currentSessionId.value)
+    traceOverview.value = (res.data && Array.isArray(res.data) ? res.data : []) || []
+  } finally {
+    traceLoading.value = false
+  }
+}
+async function openRunTrace(runId) {
+  traceLoading.value = true
+  try {
+    const res = await getRunTrace(currentSessionId.value, runId)
+    const data = res.data || {}
+    traceSpans.value = data.spans || []
+    traceCurrentRun.value = traceOverview.value.find(r => r.runId === runId) || { runId }
+  } finally {
+    traceLoading.value = false
+  }
+}
 
 const { proxy } = getCurrentInstance()
 const inputRef = ref(null)
