@@ -33,7 +33,7 @@
 
 <script setup>
 import { ref, watch, computed } from 'vue'
-import { STEP_TYPES } from '../../chat/types'
+import { STEP_TYPES } from '@agenthub-cloud/chat'
 import ReasoningStep from './steps/ReasoningStep.vue'
 import ToolStep from './steps/ToolStep.vue'
 import AgentStep from './steps/AgentStep.vue'

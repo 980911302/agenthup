@@ -289,7 +289,7 @@ const props = defineProps({
   sessionReady: { type: Boolean, default: true },
   canSend: { type: Boolean, default: true },
   sessionId: { type: [String, Number], default: null },
-  // 默认按在线算:漏传时宁可少报一次断线,也不要凭空吓人。取值见 api/chatRpc.js 的 emitState。
+  // 默认按在线算:漏传时宁可少报一次断线,也不要凭空吓人。取值见 @agenthub-cloud/chat 传输层的连接状态广播。
   connectionState: { type: String, default: 'open' },
   contextUsage: { type: Object, default: null },
   initialKbIds: { type: Array, default: () => [] },

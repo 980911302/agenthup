@@ -42,7 +42,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { getSpecialEvents } from '../../api/session'
-import { UI_ARTIFACT_NAMES } from '../../chat/types'
+import { UI_ARTIFACT_NAMES } from '@agenthub-cloud/chat'
 import CitationPreviewDialog from './CitationPreviewDialog.vue'
 
 const props = defineProps({

@@ -42,7 +42,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { STEP_TYPES } from '../../../chat/types'
+import { STEP_TYPES } from '@agenthub-cloud/chat'
 import { useStepToggle, formatMs } from '../../composables/useStepDisplay'
 import ReasoningStep from './ReasoningStep.vue'
 import ToolStep from './ToolStep.vue'

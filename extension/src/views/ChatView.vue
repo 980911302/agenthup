@@ -11,7 +11,7 @@ import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
 import { useThemeStore } from '../stores/theme'
 import { useChatRun } from '../composables/useChatRun'
-import { buildTurns } from '../composables/useTurnBuilder'
+import { buildTurns } from '@agenthub-cloud/chat'
 import { colorOf } from '../utils/ai-palette'
 import { listAllAgent } from '../api/agent'
 import { listModelOptions } from '../api/model'
@@ -115,7 +115,7 @@ const assistantEmoji = computed(() => '✦')
 const agentColor = computed(() => colorOf(chat.agent?.agentCode || chat.agent?.name || ''))
 const currentAgent = computed(() => chat.agent)
 
-// chatRpc 只会发这四个状态(见 api/chatRpc.js 的 emitState)。
+// SDK 传输层只会发这四个状态(chatRpcClient 的 emitState)。
 // 这里原来比对的是 'connected' / 'online' —— 它俩从来不会出现,于是 open 和 closed
 // 一起落到兜底的「就绪」,连没连上显示得一模一样;加上这个 computed 从没渲染过,
 // 插件里根本没有任何办法看出实时连接是断的。
