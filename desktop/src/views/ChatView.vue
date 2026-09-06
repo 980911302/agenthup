@@ -15,7 +15,7 @@ import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
 import { useThemeStore } from '../stores/theme'
 import { useChatRun } from '../composables/useChatRun'
-import { buildTurns } from '../composables/useTurnBuilder'
+import { buildTurns } from '@agenthub-cloud/chat'
 import { colorOf } from '../utils/ai-palette'
 import { listAllAgent } from '../api/agent'
 import { listModelOptions } from '../api/model'
@@ -30,7 +30,7 @@ import { createProject, deleteProject, getProject, listProject, updateProject } 
 import ProjectDialog from '../components/ProjectDialog.vue'
 import { genId } from '../utils/id'
 import { confirmDanger, toast } from '../utils/confirm'
-import { declare as declareClientTools } from '../chat/clientTools'
+import { clientTools } from '../lib/chatClient'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -532,7 +532,7 @@ async function refreshUserMessages() {
 watch([conversationId, sessionPersisted], refreshUserMessages)
 
 watch([conversationId, sessionPersisted], ([id, persisted]) => {
-  if (id && persisted) declareClientTools(id)
+  if (id && persisted) clientTools.declare(id)
 })
 
 function backfillTurnMessageIds() {

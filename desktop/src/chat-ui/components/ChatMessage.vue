@@ -117,7 +117,7 @@
 import { computed, provide, ref, watch } from 'vue'
 import { useAuthStore } from '../../stores/auth'
 import { useChatStore } from '../../stores/chat'
-import { STEP_TYPES } from '../../chat/types'
+import { STEP_TYPES } from '@agenthub-cloud/chat'
 import ProcessNode from './ProcessNode.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import ToolImages from './ToolImages.vue'
