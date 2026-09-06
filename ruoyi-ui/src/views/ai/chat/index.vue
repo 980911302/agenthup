@@ -80,6 +80,7 @@
         :connection-state="connectionState"
         :kbs="kbOptions"
         :kb-ids="sessionKbIds"
+        :initial-kb-ids="sessionKbIds"
         :kb-loading="kbLoading"
         @send="sendMessage"
         @stop="stopStream"
@@ -135,37 +136,7 @@ import { useChatMeta } from './composables/useChatMeta'
 import { ChatHeader, ChatBody, ChatTimeline, ChatWelcome, MessageInput, SessionSidebar, TracePanel } from '@agenthub-cloud/ui'
 import WorkspacePanel from './components/WorkspacePanel.vue'
 
-/* ---- TracePanel 数据接线(取数逻辑移植自旧 EP 版 TracePanel,组件只渲染) ---- */
-const traceLoading = ref(false)
-const traceOverview = ref([])
-const traceCurrentRun = ref(null)
-const traceSpans = ref([])
-watch(currentSessionId, () => {
-  traceCurrentRun.value = null
-  traceSpans.value = []
-  if (currentSessionId.value) loadTraceOverview()
-})
-async function loadTraceOverview() {
-  if (!currentSessionId.value) return
-  traceLoading.value = true
-  try {
-    const res = await getSessionTraces(currentSessionId.value)
-    traceOverview.value = (res.data && Array.isArray(res.data) ? res.data : []) || []
-  } finally {
-    traceLoading.value = false
-  }
-}
-async function openRunTrace(runId) {
-  traceLoading.value = true
-  try {
-    const res = await getRunTrace(currentSessionId.value, runId)
-    const data = res.data || {}
-    traceSpans.value = data.spans || []
-    traceCurrentRun.value = traceOverview.value.find(r => r.runId === runId) || { runId }
-  } finally {
-    traceLoading.value = false
-  }
-}
+
 
 const { proxy } = getCurrentInstance()
 const inputRef = ref(null)
@@ -246,6 +217,38 @@ const {
   deleteSession: delSession, markSessionCreated, markSessionPersisted,
   loadOlderMessages, timelineHasMore, timelineLoadingMore, timelineLoading
 } = sessionApi
+
+/* ---- TracePanel 数据接线(取数逻辑移植自旧 EP 版 TracePanel,组件只渲染) ---- */
+const traceLoading = ref(false)
+const traceOverview = ref([])
+const traceCurrentRun = ref(null)
+const traceSpans = ref([])
+watch(currentSessionId, () => {
+  traceCurrentRun.value = null
+  traceSpans.value = []
+  if (currentSessionId.value) loadTraceOverview()
+})
+async function loadTraceOverview() {
+  if (!currentSessionId.value) return
+  traceLoading.value = true
+  try {
+    const res = await getSessionTraces(currentSessionId.value)
+    traceOverview.value = (res.data && Array.isArray(res.data) ? res.data : []) || []
+  } finally {
+    traceLoading.value = false
+  }
+}
+async function openRunTrace(runId) {
+  traceLoading.value = true
+  try {
+    const res = await getRunTrace(currentSessionId.value, runId)
+    const data = res.data || {}
+    traceSpans.value = data.spans || []
+    traceCurrentRun.value = traceOverview.value.find(r => r.runId === runId) || { runId }
+  } finally {
+    traceLoading.value = false
+  }
+}
 const {
   agents, agentId, currentAgent, agentColor, assistantEmoji, canSend,
   changeAgent: onAgentChange
