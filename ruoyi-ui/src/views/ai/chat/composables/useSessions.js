@@ -176,6 +176,7 @@ export function useSessions(options = {}) {
   }
 
   async function switchSession(s) {
+    if (!s || !s.sessionId) return
     if (currentSessionId.value === s.sessionId) return
     const version = ++sessionSwitchVersion
     currentSessionId.value = s.sessionId

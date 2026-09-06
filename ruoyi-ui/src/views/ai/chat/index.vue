@@ -223,10 +223,13 @@ const traceLoading = ref(false)
 const traceOverview = ref([])
 const traceCurrentRun = ref(null)
 const traceSpans = ref([])
-watch(currentSessionId, () => {
-  traceCurrentRun.value = null
-  traceSpans.value = []
-  if (currentSessionId.value) loadTraceOverview()
+// 旧行为恢复:打开面板才拉取(切会话自动拉取会打未落库会话,产生 404 噪音)
+watch(traceVisible, (visible) => {
+  if (visible && currentSessionId.value) {
+    traceCurrentRun.value = null
+    traceSpans.value = []
+    loadTraceOverview()
+  }
 })
 async function loadTraceOverview() {
   if (!currentSessionId.value) return
