@@ -219,6 +219,7 @@ const {
 } = sessionApi
 
 /* ---- TracePanel 数据接线(取数逻辑移植自旧 EP 版 TracePanel,组件只渲染) ---- */
+const traceVisible = ref(false)
 const traceLoading = ref(false)
 const traceOverview = ref([])
 const traceCurrentRun = ref(null)
@@ -264,7 +265,6 @@ const {
 } = meta
 
 /** 链路追踪面板(会话轮次概览 + 单轮瀑布图) */
-const traceVisible = ref(false)
 
 /** 会话知识库可选项(服务端已只返回当前用户可访问);一次加载,供输入区下拉复用 */
 const kbOptions = ref([])
