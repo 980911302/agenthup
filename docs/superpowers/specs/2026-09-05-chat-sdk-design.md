@@ -174,6 +174,5 @@ transport 层超时/断线/握手失败统一抛 `ChatTransportError`(带 code),
 
 ## 9. 开放项
 
-- ~~npm 包名 `@agenthub/chat` 可用性~~ 已核查可用(2026-09-06,registry 404 未被占用;注意发布 scoped 包需 npm 侧先建 `agenthub` 组织,unscoped 备选 `agenthub-chat` 同样可用);
-- SDK 本地仓库已建成(`/Users/zhanglinlin/IdeaProjects/agenthub-chat-sdk`,阶段 0 全部任务完成:106 测试全绿、双入口 dist 实测导入通过、已打 `v0.1.0` tag);**GitHub 远端建仓与 NPM_TOKEN 配置待用户拍板**(建公开仓、npm 发布两道闸门未过);
+- ~~npm 包名可用性~~ 包名定稿 `@agenthub-cloud/chat`;~~GitHub 远端建仓~~ 已建组织 `agenthub-cloud` 并转移仓库(公开),~~发布渠道~~ 已落地 **GitHub Packages 私有包**(restricted,v0.1.0 已由 tag 触发的 Actions 用 GITHUB_TOKEN 发布,无需 npm token);消费端凭据(read:packages PAT)配置见 SDK 仓 `CONSUMERS.md`;
 - 三端接入阶段(计划 2/3)需同步回写 desktop 侧三处修复:`connect()` 重置 reconnectTimer(重连停摆)、`turnFromRunState` 的 TDZ bug、send 补 `declarePayloadFor`/`markDeclared` 捎带段——细节见 SDK 仓 `src/transport/chatRpcClient.ts` 与 `src/engine/engine.ts` 文件头的偏离注记。
