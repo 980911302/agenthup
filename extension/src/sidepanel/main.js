@@ -5,6 +5,8 @@ import { createAppRouter, setAppRouter } from '../router'
 import { hydrateToken } from '../utils/auth'
 import { registerBrowserTools } from '../tools/browserTools'
 import { initUiBridge } from '../lib/uiKit'
+// UI 库组件样式
+import '@agenthub-cloud/ui/css'
 import '../style.css'
 import './sidepanel.css'
 

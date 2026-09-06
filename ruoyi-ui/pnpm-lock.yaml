@@ -18,8 +18,8 @@ importers:
         specifier: ^0.1.0
         version: 0.1.0(vue@3.5.26)
       '@agenthub-cloud/ui':
-        specifier: ^0.1.1
-        version: 0.1.1(@agenthub-cloud/chat@0.1.0(vue@3.5.26))(vue@3.5.26)
+        specifier: ^0.1.2
+        version: 0.1.2(@agenthub-cloud/chat@0.1.0(vue@3.5.26))(vue@3.5.26)
       '@element-plus/icons-vue':
         specifier: 2.3.2
         version: 2.3.2(vue@3.5.26)
@@ -138,8 +138,8 @@ packages:
       vue:
         optional: true
 
-  '@agenthub-cloud/ui@0.1.1':
-    resolution: {integrity: sha512-8c+Bf2U5ZHhjwC/fcfI0IVk5ifzGC1OEIksrL40e+pNruBxLwbX+Wogalmly7/b7QXSMvcik86FPz32LtvgECw==, tarball: https://npm.pkg.github.com/download/@agenthub-cloud/ui/0.1.1/1a1318d7a8176e4a8e9c4d91733277211e76ceb8}
+  '@agenthub-cloud/ui@0.1.2':
+    resolution: {integrity: sha512-qoK4178o+QFEBPqWbDdAdnMGCAqKElOEaDrfjMRn0bE2IWu6/5/UgrGxp2+abWyHt+ThgionP6+fn+rZ0RKkfQ==, tarball: https://npm.pkg.github.com/download/@agenthub-cloud/ui/0.1.2/ab8d1a921f372455ecf7734be2320c9b1f334ee8}
     peerDependencies:
       '@agenthub-cloud/chat': '>=0.1.0'
       vue: ^3.0.0
@@ -2704,7 +2704,7 @@ snapshots:
     optionalDependencies:
       vue: 3.5.26
 
-  '@agenthub-cloud/ui@0.1.1(@agenthub-cloud/chat@0.1.0(vue@3.5.26))(vue@3.5.26)':
+  '@agenthub-cloud/ui@0.1.2(@agenthub-cloud/chat@0.1.0(vue@3.5.26))(vue@3.5.26)':
     dependencies:
       '@agenthub-cloud/chat': 0.1.0(vue@3.5.26)
       dompurify: 3.4.13

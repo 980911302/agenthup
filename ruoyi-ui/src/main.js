@@ -17,6 +17,9 @@ import directive from './directive' // directive
 // 注册指令
 import plugins from './plugins'
 import { initUiBridge } from './lib/uiKit'
+// UI 库组件样式与 .ah-scope 设计变量(组件全部来自库,宿主必须引入这两份)
+import '@agenthub-cloud/ui/css'
+import '@agenthub-cloud/ui/theme.css'
 import { download } from '@/utils/request'
 
 // svg图标
