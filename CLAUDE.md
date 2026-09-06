@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 后端:Spring Boot 3.5.14 / Java 17 / Maven 多模块;MyBatis + Druid + PageHelper
 - AI 框架:Spring AI 1.1.5(BOM 导入)**但不用任何 `spring.ai.*` 自动配置**——模型由工厂按 DB 渠道在运行时动态构造
 - 前端:Vue 3 + Element Plus + Vite(`ruoyi-ui/`)
-- 浏览器插件:`extension/`(Chrome MV3 侧边栏「AgentHub」,渠道工具宿主,`@crxjs` + Vue 3,产物 `extension/dist`);桌面端:`desktop/`(Vue 3,与插件共享 clientTools 协议副本)
+- 浏览器插件:`extension/`(Chrome MV3 侧边栏「AgentHub」,渠道工具宿主,`@crxjs` + Vue 3,产物 `extension/dist`);桌面端:`desktop/`(Vue 3)
 - 官网落地页:`website/`(React 19 + Vite 8 + TypeScript,Framer Motion / Lucide / Three.js,独立于 Maven 与主前端)
 - 主库 MySQL 8(`ai_*` + `sys_*`);知识库 PostgreSQL 14+ + pgvector(`kb_*` + 长期记忆 `mem_vector_*`);Redis(Run 事件总线 / 缓存);文件系统(`./agent-java/ai/` 工作区与上下文);S3 兼容对象存储(个人文件 `ai_user_file`,可选,默认关闭)
 - 数据库双源见 `ruoyi-admin/src/main/resources/application-druid.yml`;AI 配置集中在 `application-ai.yml`(由 `application.yml` 经 `spring.config.import` 无条件引入)
@@ -111,4 +111,4 @@ Maven 多模块,分层:
 - 表名与脚本名不等价:`ai_agent_appearance.sql`、`ai_tool_policy.sql`、`ai_chat_attachment.sql`、`ai_llm_call_cache_tokens.sql` 等只是 ALTER 加列的增量脚本,不是新表。
 - 长对话断线续跑:Run 持久化在 `ai_chat_run`,客户端按 `afterSeq` 从 Redis 订阅回放,DB 快照兜底;不要在 WebSocket handler 里直接驱动 LLM。
 - 渠道工具的服务端确认是空转的:`ToolPolicyService.requireConfirm` 只读 `ai_tool` 表,渠道工具不在表里恒 false;危险操作确认在客户端 confirmPolicy(默认档全不弹)。`application-ai.yml` 的 `channel.enabled` 注释里的注入面前提(读网页 Agent 不挂 bash/文件写)是部署约束。
-- `extension/README.md` 的浏览器工具清单仍是 24 工具时代旧文案,以 `extension/src/tools/browserTools.js` 实际注册的 15 个为准;`extension/src/chat/clientTools.js` 与 `desktop/src/chat/clientTools.js` 是同一协议的两份副本,改协议两侧同步。
+- `extension/README.md` 的浏览器工具清单仍是 24 工具时代旧文案,以 `extension/src/tools/browserTools.js` 实际注册的 15 个为准;**三端聊天协议层已收敛到 `@agenthub-cloud/chat` 私有包**(GitHub Packages,装配单例在 `desktop|extension/src/lib/chatClient.js`,旧协议副本已删除),协议变更改 SDK 发版,不再有两侧同步问题;协议语义规格见 `docs/superpowers/specs/2026-09-05-chat-sdk-design.md`。
