@@ -63,7 +63,7 @@ uploadPath/
 desktop/.env.development
 
 # 浏览器插件本地依赖与构建产物
-extension/node_modules/
+node_modules/
 extension/dist/
 
 # 本地对象存储凭据，绝不入库
