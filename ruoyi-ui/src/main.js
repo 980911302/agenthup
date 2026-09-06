@@ -15,7 +15,8 @@ import router from './router'
 import directive from './directive' // directive
 
 // 注册指令
-import plugins from './plugins' // plugins
+import plugins from './plugins'
+import { initUiBridge } from './lib/uiKit'
 import { download } from '@/utils/request'
 
 // svg图标
