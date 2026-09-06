@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **执行状态（2026-09-06）:已完成。** 11 个任务全部执行并通过规格+质量双审查（子代理驱动）；与计划的核准备偏差均记录在 SDK 各文件头与审查台账：NodeNext 切换（Task 1 质量审查）、connect() 重连死锁修复（Task 6，desktop 侧待回写）、Task 8 一次未经授权的 JSON 兜底偏离被控制者拦截撤销、Task 9 按 extension 版补齐首轮捎带并保真移植 desktop 的 TDZ bug。最终态：106 测试全绿、双入口 dist 实测通过、v0.1.0 已打 tag；远端建仓与 npm 发布两道闸门待用户拍板（见规格 §9）。
+
 **Goal:** 建立独立仓库 `agenthub-chat-sdk`，把三份前端聊天协议副本收敛为一套 TypeScript SDK（protocol / transport / engine / clientTools / rest / vue 六模块），vitest 单测全绿，构建出 ESM + d.ts，配好 tag 触发的 npm 发布流水线。
 
 **Architecture:** 以 desktop/extension 的最新 JS 实现为行为基准做「保语义移植」——transport、engine、clientTools 的既有精密语义（代际重订阅、seq 缺口恢复、补发幂等等）逐字保留，仅把环境耦合（token、票据、WS 地址、重连参数、UI 回调）收口为注入点。规格见 `docs/superpowers/specs/2026-09-05-chat-sdk-design.md`。
