@@ -31,7 +31,8 @@ const chat = useChatStore()
 const theme = useTheme()
 
 const currentMainView = ref('chat')
-const sidebarCollapsed = ref(true)
+// 插件在桌面宽度下也应先给出完整会话列表；用户可按需收起，避免只剩一列图标而难以使用。
+const sidebarCollapsed = ref(false)
 const conversationId = ref(genId())
 const sessionPersisted = ref(false)
 const sessions = ref([])
