@@ -1,5 +1,6 @@
 package com.ruoyi.system.ai.run;
 
+import com.agenthub.protocol.event.LegacyEventTypes;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.common.exception.ServiceException;
@@ -578,7 +579,7 @@ public class ChatRunService
     private static String queuedEvent()
     {
         JSONObject event = new JSONObject();
-        event.put("type", "run_status");
+        event.put("type", LegacyEventTypes.RUN_STATUS);
         event.put("status", ChatRunStatus.QUEUED);
         return event.toJSONString();
     }

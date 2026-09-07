@@ -1,7 +1,25 @@
 package com.ruoyi.web.websocket.chat;
 
+import com.agenthub.protocol.AgentHubProtocol;
+import com.agenthub.protocol.chat.AttachmentInput;
+import com.agenthub.protocol.chat.ChatRunSnapshot;
+import com.agenthub.protocol.chat.ClientDeclareParams;
+import com.agenthub.protocol.chat.ClientDeclareResult;
+import com.agenthub.protocol.chat.CreateRunParams;
+import com.agenthub.protocol.chat.PingResult;
+import com.agenthub.protocol.chat.ReadyNotificationParams;
+import com.agenthub.protocol.chat.RunIdParams;
+import com.agenthub.protocol.chat.RunSubscribeParams;
+import com.agenthub.protocol.chat.RunSubscribeResult;
+import com.agenthub.protocol.chat.SessionIdParams;
+import com.agenthub.protocol.chat.SessionSubscribeResult;
+import com.agenthub.protocol.chat.SubscriptionAck;
+import com.agenthub.protocol.chat.ToolResultAck;
+import com.agenthub.protocol.chat.ToolResultParams;
+import com.agenthub.protocol.rpc.ChatRpcMethods;
+import com.agenthub.protocol.rpc.JsonRpcCodec;
+import com.agenthub.protocol.rpc.JsonRpcErrorCodes;
 import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONException;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.common.exception.ServiceException;
@@ -12,7 +30,6 @@ import com.ruoyi.system.ai.run.ChatRunEventBroker;
 import com.ruoyi.system.ai.run.ChatRunEventEnvelope;
 import com.ruoyi.system.ai.run.ChatRunService;
 import com.ruoyi.system.domain.AiChatRun;
-import com.ruoyi.system.domain.vo.DesktopViews;
 import com.ruoyi.system.service.IAiChatSessionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +47,7 @@ import java.util.List;
 public class ChatJsonRpcWebSocketHandler extends TextWebSocketHandler
 {
     private static final Logger log = LoggerFactory.getLogger(ChatJsonRpcWebSocketHandler.class);
+    private static final JsonRpcCodec PROTOCOL_CODEC = new JsonRpcCodec();
 
     private final ChatSubscriptionRegistry registry;
     private final ChatRunEventBroker eventBroker;
@@ -51,10 +69,8 @@ public class ChatJsonRpcWebSocketHandler extends TextWebSocketHandler
     public void afterConnectionEstablished(WebSocketSession session)
     {
         registry.connect(session);
-        JSONObject params = new JSONObject();
-        params.put("connectionId", session.getId());
-        params.put("serverTime", System.currentTimeMillis());
-        sendNotification(session.getId(), "chat.ready", params);
+        sendNotification(session.getId(), ChatRpcMethods.READY,
+                new ReadyNotificationParams(session.getId(), System.currentTimeMillis()));
     }
 
     @Override
@@ -67,17 +83,18 @@ public class ChatJsonRpcWebSocketHandler extends TextWebSocketHandler
         }
         catch (JSONException | IllegalArgumentException e)
         {
-            sendError(session.getId(), null, -32700, "Parse error", null);
+            sendError(session.getId(), null, JsonRpcErrorCodes.PARSE_ERROR, "Parse error", null);
             return;
         }
         Object id = request != null ? request.get("id") : null;
         boolean hasId = request != null && request.containsKey("id");
-        if (request == null || !"2.0".equals(request.getString("jsonrpc"))
+        if (request == null || !AgentHubProtocol.JSON_RPC_VERSION.equals(request.getString("jsonrpc"))
                 || !(request.get("method") instanceof String method) || method.isBlank()
                 || (hasId && id != null && !(id instanceof String) && !(id instanceof Number)))
         {
             // 无法构成合法 Notification 时，应按 JSON-RPC 2.0 返回 id=null 的 Invalid Request。
-            sendError(session.getId(), hasId ? id : null, -32600, "Invalid Request", null);
+            sendError(session.getId(), hasId ? id : null,
+                    JsonRpcErrorCodes.INVALID_REQUEST, "Invalid Request", null);
             return;
         }
 
@@ -86,7 +103,8 @@ public class ChatJsonRpcWebSocketHandler extends TextWebSocketHandler
             Object paramsValue = request.get("params");
             if (paramsValue != null && !(paramsValue instanceof JSONObject))
             {
-                throw new JsonRpcException(-32602, "Invalid params: object expected", null);
+                throw new JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
+                        "Invalid params: object expected", null);
             }
             Object result = dispatch(session, method, (JSONObject) paramsValue);
             if (hasId)
@@ -100,16 +118,18 @@ public class ChatJsonRpcWebSocketHandler extends TextWebSocketHandler
         }
         catch (ActiveChatRunException e)
         {
-            if (hasId) sendError(session.getId(), id, -32009, e.getMessage(), DesktopViews.run(e.getActiveRun()));
+            if (hasId) sendError(session.getId(), id, JsonRpcErrorCodes.ACTIVE_RUN_CONFLICT,
+                    e.getMessage(), snapshot(e.getActiveRun()));
         }
         catch (ServiceException e)
         {
-            if (hasId) sendError(session.getId(), id, -32000, e.getMessage(), null);
+            if (hasId) sendError(session.getId(), id, JsonRpcErrorCodes.SERVER_ERROR, e.getMessage(), null);
         }
         catch (Exception e)
         {
             log.error("处理 JSON-RPC 请求失败: method={}", request.getString("method"), e);
-            if (hasId) sendError(session.getId(), id, -32603, "Internal error", null);
+            if (hasId) sendError(session.getId(), id,
+                    JsonRpcErrorCodes.INTERNAL_ERROR, "Internal error", null);
         }
     }
 
@@ -122,66 +142,45 @@ public class ChatJsonRpcWebSocketHandler extends TextWebSocketHandler
 
         return switch (method)
         {
-            case "chat.ping" -> ping();
-            case "chat.run.create" -> createRun(safeParams, userId, username, admin);
-            case "chat.run.get" -> DesktopViews.run(runService.get(requiredString(safeParams, "runId"), userId, admin));
-            case "chat.run.cancel" -> runService.cancel(requiredString(safeParams, "runId"), userId, admin);
-            case "chat.run.subscribe" -> subscribe(socket.getId(), safeParams, userId, admin);
-            case "chat.run.unsubscribe" -> unsubscribe(socket.getId(), safeParams);
-            case "chat.session.subscribe" -> subscribeSession(socket.getId(), safeParams, userId, admin);
-            case "chat.session.unsubscribe" -> unsubscribeSession(socket.getId(), safeParams);
-            case "chat.session.client.declare" -> declareClient(safeParams, userId, admin);
-            case "chat.tool.result" -> completeChannelTool(safeParams, userId, admin);
-            default -> throw new JsonRpcException(-32601, "Method not found", method);
+            case ChatRpcMethods.PING -> new PingResult(true, System.currentTimeMillis());
+            case ChatRpcMethods.RUN_CREATE -> createRun(decode(safeParams, CreateRunParams.class),
+                    userId, username, admin);
+            case ChatRpcMethods.RUN_GET -> snapshot(runService.get(
+                    decode(safeParams, RunIdParams.class).runId(), userId, admin));
+            case ChatRpcMethods.RUN_CANCEL -> snapshot(runService.cancel(
+                    decode(safeParams, RunIdParams.class).runId(), userId, admin));
+            case ChatRpcMethods.RUN_SUBSCRIBE -> subscribe(socket.getId(),
+                    decode(safeParams, RunSubscribeParams.class), userId, admin);
+            case ChatRpcMethods.RUN_UNSUBSCRIBE -> unsubscribe(socket.getId(),
+                    decode(safeParams, RunIdParams.class));
+            case ChatRpcMethods.SESSION_SUBSCRIBE -> subscribeSession(socket.getId(),
+                    decode(safeParams, SessionIdParams.class), userId, admin);
+            case ChatRpcMethods.SESSION_UNSUBSCRIBE -> unsubscribeSession(socket.getId(),
+                    decode(safeParams, SessionIdParams.class));
+            case ChatRpcMethods.SESSION_CLIENT_DECLARE -> declareClient(
+                    decode(safeParams, ClientDeclareParams.class), userId, admin);
+            case ChatRpcMethods.TOOL_RESULT -> completeChannelTool(
+                    decode(safeParams, ToolResultParams.class), userId, admin);
+            default -> throw new JsonRpcException(JsonRpcErrorCodes.METHOD_NOT_FOUND,
+                    "Method not found", method);
         };
     }
 
-    private Object createRun(JSONObject params, Long userId, String username, boolean admin)
+    private ChatRunSnapshot createRun(CreateRunParams params, Long userId, String username, boolean admin)
     {
-        Object rawAttachments = params.get("attachments");
-        if (rawAttachments != null && !(rawAttachments instanceof JSONArray))
-        {
-            throw new JsonRpcException(-32602, "Invalid params: attachments must be an array", null);
-        }
-        List<ChatRunAttachment> attachments;
-        try
-        {
-            attachments = rawAttachments == null ? List.of()
-                    : ((JSONArray) rawAttachments).toJavaList(ChatRunAttachment.class).stream()
-                    .filter(java.util.Objects::nonNull).toList();
-        }
-        catch (RuntimeException e)
-        {
-            throw new JsonRpcException(-32602, "Invalid params: invalid attachment", null);
-        }
-        List<Long> kbIds;
-        Object rawKbIds = params.get("kbIds");
-        if (rawKbIds != null && !(rawKbIds instanceof JSONArray))
-        {
-            throw new JsonRpcException(-32602, "Invalid params: kbIds must be an array", null);
-        }
-        try
-        {
-            // null 表示前端未传(不动已有选择)；空数组表示清空。
-            kbIds = rawKbIds == null ? null : ((JSONArray) rawKbIds).toJavaList(Long.class);
-        }
-        catch (RuntimeException e)
-        {
-            throw new JsonRpcException(-32602, "Invalid params: invalid kbId", null);
-        }
-        return DesktopViews.run(runService.create(new ChatRunCreateCommand(
-                requiredString(params, "sessionId"), params.getLong("agentId"),
-                params.getString("message"), attachments, params.getString("clientRequestId"),
-                userId, username, admin, kbIds, params.getLong("modelId"),
-                toLongList(params.get("skillIds"), "skillIds"), params.getLong("projectId"),
-                params.getString("clientType"), params.getString("capabilitiesVersion"),
-                rawJson(params, "clientTools"))));
+        List<ChatRunAttachment> attachments = params.attachments().stream()
+                .map(ChatJsonRpcWebSocketHandler::attachment).toList();
+        return snapshot(runService.create(new ChatRunCreateCommand(
+                params.sessionId(), params.agentId(), params.message(), attachments,
+                params.clientRequestId(), userId, username, admin, params.kbIds(), params.modelId(),
+                params.skillIds(), params.projectId(), params.clientType(), params.capabilitiesVersion(),
+                params.clientTools() == null ? null : PROTOCOL_CODEC.write(params.clientTools()))));
     }
 
-    private Object subscribe(String socketId, JSONObject params, Long userId, boolean admin)
+    private RunSubscribeResult subscribe(String socketId, RunSubscribeParams params, Long userId, boolean admin)
     {
-        String runId = requiredString(params, "runId");
-        long afterSeq = nonNegativeLong(params, "afterSeq", 0L);
+        String runId = params.runId();
+        long afterSeq = params.afterSeq();
         AiChatRun run = runService.get(runId, userId, admin);
 
         ChatSubscriptionRegistry.Subscription subscription = registry.subscribe(socketId, runId, afterSeq);
@@ -192,21 +191,17 @@ public class ChatJsonRpcWebSocketHandler extends TextWebSocketHandler
         // 原请求就落在游标之前,replay 本身根本捞不回来。
         int redelivered = runService.redeliverChannelTools(runId);
 
-        JSONObject result = new JSONObject();
         // 再读一次状态，覆盖“第一次查询与注册订阅之间刚好结束”的竞态。
         // 即使 Redis Stream 暂时不可用，客户端也能用该快照退出执行中状态。
-        result.put("run", DesktopViews.run(runService.get(runId, userId, admin)));
-        result.put("replayed", replay.size());
-        result.put("redelivered", redelivered);
-        result.put("lastSeq", subscription.lastSentSeq());
-        return result;
+        return new RunSubscribeResult(snapshot(runService.get(runId, userId, admin)),
+                replay.size(), redelivered, subscription.lastSentSeq());
     }
 
-    private Object unsubscribe(String socketId, JSONObject params)
+    private SubscriptionAck unsubscribe(String socketId, RunIdParams params)
     {
-        String runId = requiredString(params, "runId");
+        String runId = params.runId();
         registry.unsubscribe(socketId, runId);
-        return java.util.Map.of("runId", runId, "subscribed", false);
+        return new SubscriptionAck(runId, null, false);
     }
 
     /**
@@ -215,111 +210,75 @@ public class ChatJsonRpcWebSocketHandler extends TextWebSocketHandler
      * <p>返回当前活动运行，订阅方可以立刻挂上正在执行的那一轮；之后新一轮开始时
      * 会收到 {@code chat.session.event} 通知，再按 runId 订阅完整事件流。</p>
      */
-    private Object subscribeSession(String socketId, JSONObject params, Long userId, boolean admin)
+    private SessionSubscribeResult subscribeSession(String socketId, SessionIdParams params,
+                                                     Long userId, boolean admin)
     {
-        String sessionId = requiredString(params, "sessionId");
+        String sessionId = params.sessionId();
         // 准入校验必须先于注册，否则无权访问的会话也会被挂上监听。
         AiChatRun active = runService.watchableActiveRun(sessionId, userId, admin);
         registry.watchSession(socketId, sessionId);
 
-        JSONObject result = new JSONObject();
-        result.put("sessionId", sessionId);
-        result.put("activeRun", DesktopViews.run(active));
-        return result;
+        return new SessionSubscribeResult(sessionId, snapshot(active));
     }
 
-    private Object unsubscribeSession(String socketId, JSONObject params)
+    private SubscriptionAck unsubscribeSession(String socketId, SessionIdParams params)
     {
-        String sessionId = requiredString(params, "sessionId");
+        String sessionId = params.sessionId();
         registry.unwatchSession(socketId, sessionId);
-        return java.util.Map.of("sessionId", sessionId, "subscribed", false);
+        return new SubscriptionAck(null, sessionId, false);
     }
 
-    private Object declareClient(JSONObject params, Long userId, boolean admin)
+    private ClientDeclareResult declareClient(ClientDeclareParams params, Long userId, boolean admin)
     {
-        String sessionId = requiredString(params, "sessionId");
-        String clientType = params.getString("clientType");
-        String version = requiredString(params, "capabilitiesVersion");
-        Object rawTools = params.get("tools");
-        String toolsJson = rawTools == null ? "[]" : JSON.toJSONString(rawTools);
-        var result = sessionService.declareClient(sessionId, clientType, version, toolsJson, userId, admin);
-        JSONObject body = new JSONObject();
-        body.put("ok", true);
-        body.put("applied", result.applied());
-        body.put("clientType", result.clientType());
-        body.put("skipped", result.skipped());
-        return body;
+        String toolsJson = params.tools() == null ? "[]" : PROTOCOL_CODEC.write(params.tools());
+        var result = sessionService.declareClient(params.sessionId(), params.clientType(),
+                params.capabilitiesVersion(), toolsJson, userId, admin);
+        return new ClientDeclareResult(true, result.applied(), result.clientType(), result.skipped());
     }
 
-    private Object completeChannelTool(JSONObject params, Long userId, boolean admin)
+    private ToolResultAck completeChannelTool(ToolResultParams params, Long userId, boolean admin)
     {
-        String runId = requiredString(params, "runId");
-        String callId = requiredString(params, "callId");
-        boolean ok = Boolean.TRUE.equals(params.getBoolean("ok"));
         boolean matched = runService.completeChannelTool(
-                runId, callId, ok, params.getString("result"), params.getString("error"),
-                params.getLong("mediaFileId"), params.getString("workspacePath"), userId, admin);
-        return java.util.Map.of("ok", true, "matched", matched);
+                params.runId(), params.callId(), params.ok(), params.result(), params.error(),
+                params.mediaFileId(), params.workspacePath(), userId, admin);
+        return new ToolResultAck(true, matched);
     }
 
-    private static Object ping()
+    private static <T> T decode(JSONObject params, Class<T> type)
     {
-        return java.util.Map.of("pong", true, "serverTime", System.currentTimeMillis());
-    }
-
-    /** 客户端工具清单原样取 JSON 文本；解析与校验都在 ChannelToolSchemas 里做。 */
-    private static String rawJson(JSONObject params, String name)
-    {
-        Object v = params.get(name);
-        return v == null ? null : JSON.toJSONString(v);
-    }
-
-    private static String requiredString(JSONObject params, String name)
-    {
-        String value = params.getString(name);
-        if (value == null || value.isBlank())
-        {
-            throw new JsonRpcException(-32602, "Invalid params: " + name + " is required", null);
-        }
-        return value;
-    }
-
-    private static List<Long> toLongList(Object raw, String name)
-    {
-        if (raw == null)
-        {
-            return null;
-        }
-        if (!(raw instanceof JSONArray values))
-        {
-            throw new JsonRpcException(-32602, "Invalid params: " + name + " must be an array", null);
-        }
         try
         {
-            return values.toJavaList(Long.class);
+            return PROTOCOL_CODEC.treeToValue(PROTOCOL_CODEC.readTree(params.toJSONString()), type);
         }
-        catch (RuntimeException e)
+        catch (JsonRpcCodec.ProtocolException | IllegalArgumentException e)
         {
-            throw new JsonRpcException(-32602, "Invalid params: invalid " + name, null);
+            throw new JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid params", null);
         }
     }
 
-    private static long nonNegativeLong(JSONObject params, String name, long defaultValue)
+    private static ChatRunAttachment attachment(AttachmentInput input)
     {
-        Object raw = params.get(name);
-        if (raw == null) return defaultValue;
-        if (!(raw instanceof Number number) || number.longValue() < 0)
-        {
-            throw new JsonRpcException(-32602,
-                    "Invalid params: " + name + " must be a non-negative number", null);
-        }
-        return number.longValue();
+        ChatRunAttachment attachment = new ChatRunAttachment();
+        attachment.setName(input.name());
+        attachment.setPath(input.path());
+        attachment.setMime(input.mime());
+        attachment.setSize(input.size());
+        return attachment;
+    }
+
+    private static ChatRunSnapshot snapshot(AiChatRun run)
+    {
+        if (run == null) return null;
+        return new ChatRunSnapshot(run.getRunId(), run.getSessionId(), run.getAgentId(), run.getStatus(),
+                run.getInputText(), run.getAttachments(), run.getSnapshotSeq(), run.getErrorCode(),
+                run.getErrorMessage(), run.getStartedTime(), run.getFinishedTime(), run.getCreateTime(),
+                run.getSkippedSkillIds());
     }
 
     private void sendResult(String socketId, Object id, Object result)
     {
         JSONObject response = new JSONObject();
-        response.put("jsonrpc", "2.0");
+        response.put("jsonrpc", AgentHubProtocol.JSON_RPC_VERSION);
         response.put("id", id);
         response.put("result", result);
         registry.send(socketId, response.toJSONString());
@@ -332,7 +291,7 @@ public class ChatJsonRpcWebSocketHandler extends TextWebSocketHandler
         error.put("message", message);
         if (data != null) error.put("data", data);
         JSONObject response = new JSONObject();
-        response.put("jsonrpc", "2.0");
+        response.put("jsonrpc", AgentHubProtocol.JSON_RPC_VERSION);
         response.put("id", id);
         response.put("error", error);
         registry.send(socketId, response.toJSONString());
@@ -341,7 +300,7 @@ public class ChatJsonRpcWebSocketHandler extends TextWebSocketHandler
     private void sendNotification(String socketId, String method, Object params)
     {
         JSONObject notification = new JSONObject();
-        notification.put("jsonrpc", "2.0");
+        notification.put("jsonrpc", AgentHubProtocol.JSON_RPC_VERSION);
         notification.put("method", method);
         notification.put("params", params);
         registry.send(socketId, notification.toJSONString());

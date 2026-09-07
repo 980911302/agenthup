@@ -1,0 +1,20 @@
+{
+  "jsonrpc": "2.0",
+  "method": "chat.event",
+  "params": {
+    "runId": "run-1",
+    "sessionId": "session-1",
+    "seq": 2,
+    "timestamp": 1787702400000,
+    "event": { "type": "text", "text": "你好" },
+    "eventV1": {
+      "specversion": "1.0",
+      "type": "ai.run.text.delta",
+      "id": "evt-run-1-2",
+      "time": "2026-08-26T00:00:00Z",
+      "subject": "run/run-1",
+      "sequence": 2,
+      "data": { "text": "你好" }
+    }
+  }
+}

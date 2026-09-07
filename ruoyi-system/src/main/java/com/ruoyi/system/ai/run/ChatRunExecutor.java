@@ -1,5 +1,6 @@
 package com.ruoyi.system.ai.run;
 
+import com.agenthub.protocol.event.LegacyEventTypes;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.system.ai.agent.AgentContextFactory;
@@ -174,7 +175,7 @@ public class ChatRunExecutor
         {
             log.error("对话运行队列已满: runId={}", command.runId(), e);
             terminalize(command.runId(), command.sessionId(), ChatRunStatus.FAILED,
-                    "QUEUE_REJECTED", "当前对话任务过多，请稍后重试", null, null, "error");
+                    "QUEUE_REJECTED", "当前对话任务过多，请稍后重试", null, null, LegacyEventTypes.ERROR);
         }
     }
 
@@ -201,7 +202,7 @@ public class ChatRunExecutor
             try
             {
                 terminalize(command.runId(), command.sessionId(), ChatRunStatus.FAILED,
-                        "WORKER_EXECUTION_FAILED", safeMessage(e), null, null, "error");
+                        "WORKER_EXECUTION_FAILED", safeMessage(e), null, null, LegacyEventTypes.ERROR);
             }
             catch (Throwable terminalError)
             {
@@ -222,7 +223,7 @@ public class ChatRunExecutor
         if ("1".equals(persisted.getCancelRequested()))
         {
             terminalize(command.runId(), command.sessionId(), ChatRunStatus.CANCELLED,
-                    "CANCELLED_BY_USER", "运行已取消", null, null, "cancelled");
+                    "CANCELLED_BY_USER", "运行已取消", null, null, LegacyEventTypes.CANCELLED);
             return;
         }
         if (runMapper.markRunning(command.runId(), instance.id(), new java.util.Date()) == 0)
@@ -231,7 +232,7 @@ public class ChatRunExecutor
             if (persisted != null && "1".equals(persisted.getCancelRequested()))
             {
                 terminalize(command.runId(), command.sessionId(), ChatRunStatus.CANCELLED,
-                        "CANCELLED_BY_USER", "运行已取消", null, null, "cancelled");
+                        "CANCELLED_BY_USER", "运行已取消", null, null, LegacyEventTypes.CANCELLED);
             }
             return;
         }
@@ -388,7 +389,7 @@ public class ChatRunExecutor
             // 已抢到收尾权但处理失败，仍必须把数据库状态从 FINALIZING 释放出来。
             log.error("对话运行收尾失败: runId={}", command.runId(), e);
             terminalize(command.runId(), command.sessionId(), ChatRunStatus.FAILED,
-                    "FINALIZE_FAILED", safeMessage(e), null, null, "error");
+                    "FINALIZE_FAILED", safeMessage(e), null, null, LegacyEventTypes.ERROR);
         }
         finally
         {
@@ -407,7 +408,7 @@ public class ChatRunExecutor
         {
             terminalize(command.runId(), command.sessionId(), ChatRunStatus.CANCELLED,
                     "CANCELLED_BY_USER", "运行已取消", run.getRequestMessageId(),
-                    run.getResponseMessageId(), "cancelled");
+                    run.getResponseMessageId(), LegacyEventTypes.CANCELLED);
         }
     }
 
@@ -427,7 +428,7 @@ public class ChatRunExecutor
         try
         {
             terminalize(command.runId(), command.sessionId(), ChatRunStatus.FAILED,
-                    "MODEL_EXECUTION_FAILED", safeMessage(error), null, null, "error");
+                    "MODEL_EXECUTION_FAILED", safeMessage(error), null, null, LegacyEventTypes.ERROR);
         }
         finally
         {
@@ -449,7 +450,7 @@ public class ChatRunExecutor
         {
             active.dispose();
             terminalize(command.runId(), command.sessionId(), ChatRunStatus.INTERRUPTED,
-                    "WORKER_INTERRUPTED", "执行线程已中断，可重新发起", null, null, "interrupted");
+                    "WORKER_INTERRUPTED", "执行线程已中断，可重新发起", null, null, LegacyEventTypes.INTERRUPTED);
         }
         finally
         {
@@ -494,7 +495,7 @@ public class ChatRunExecutor
         {
             terminalize(command.runId(), command.sessionId(), ChatRunStatus.CANCELLED,
                     "PAUSED_BY_USER", "已按用户请求暂停", requestMessageId, responseMessageId,
-                    "cancelled");
+                    LegacyEventTypes.CANCELLED);
         }
         finally
         {
@@ -550,7 +551,7 @@ public class ChatRunExecutor
             }
             terminalize(runId, run.getSessionId(), ChatRunStatus.CANCELLED,
                     "CANCELLED_BY_USER", "运行已取消", run.getRequestMessageId(),
-                    run.getResponseMessageId(), "cancelled");
+                    run.getResponseMessageId(), LegacyEventTypes.CANCELLED);
         }
         finally
         {
@@ -724,7 +725,7 @@ public class ChatRunExecutor
             terminalize(active.runId, active.sessionId, ChatRunStatus.INTERRUPTED,
                     "RUN_DURATION_EXCEEDED",
                     "运行超过最大时长(" + maxDurationSeconds / 60 + "分钟),已强制结束,可重新发起",
-                    null, null, "interrupted");
+                    null, null, LegacyEventTypes.INTERRUPTED);
             active.signalTerminal();
         }
     }
@@ -751,7 +752,7 @@ public class ChatRunExecutor
                 budgetRegistry.close(run.getSessionId());
                 terminalize(run.getRunId(), run.getSessionId(), ChatRunStatus.INTERRUPTED,
                         "WORKER_STALE", "执行节点心跳超时，可重新发起", run.getRequestMessageId(),
-                        run.getResponseMessageId(), "interrupted");
+                        run.getResponseMessageId(), LegacyEventTypes.INTERRUPTED);
                 if (local != null)
                 {
                     local.signalTerminal();
@@ -777,7 +778,7 @@ public class ChatRunExecutor
             cancelChannelTools(active.sessionId);
             budgetRegistry.close(active.sessionId);
             terminalize(active.runId, active.sessionId, ChatRunStatus.INTERRUPTED,
-                    "WORKER_SHUTDOWN", "执行节点已停止，可重新发起", null, null, "interrupted");
+                    "WORKER_SHUTDOWN", "执行节点已停止，可重新发起", null, null, LegacyEventTypes.INTERRUPTED);
             active.signalTerminal();
         }
         activeRuns.clear();
@@ -831,7 +832,7 @@ public class ChatRunExecutor
     private static String statusEvent(String status)
     {
         JSONObject event = new JSONObject();
-        event.put("type", "run_status");
+        event.put("type", LegacyEventTypes.RUN_STATUS);
         event.put("status", status);
         return event.toJSONString();
     }

@@ -17,7 +17,7 @@ export function useWorkspace() {
   function scheduleWorkspaceRefresh() {
     if (!workspaceVisible.value) return
     clearTimeout(wsTimer)
-    wsTimer = setTimeout(() => workspaceRef.value?.refresh(), 400)   // 防抖：连续多次工具调用只刷一次
+    wsTimer = setTimeout(() => workspaceRef.value?.loadTree?.(), 400)   // 防抖：连续多次工具调用只刷一次
   }
 
   function notifyWorkspaceChanges(payload) {
@@ -29,7 +29,7 @@ export function useWorkspace() {
   async function openWorkspace(path) {
     workspaceVisible.value = true
     await nextTick()
-    if (path) workspaceRef.value?.openPath(path)
+    if (path) workspaceRef.value?.locateAndHighlight?.(path)
   }
 
   function toggleWorkspace() {

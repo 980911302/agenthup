@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agenthub.dev/schema/chat-jsonrpc-v1.schema.json",
+  "title": "AgentHub Chat JSON-RPC v1",
+  "oneOf": [
+    { "$ref": "#/$defs/clientRequest" },
+    { "$ref": "#/$defs/clientNotification" },
+    { "$ref": "#/$defs/serverNotification" },
+    { "$ref": "#/$defs/success" },
+    { "$ref": "#/$defs/error" }
+  ],
+  "$defs": {
+    "id": { "type": ["string", "number", "null"] },
+    "clientMethod": {
+      "enum": [
+        "chat.ping",
+        "chat.run.create",
+        "chat.run.get",
+        "chat.run.cancel",
+        "chat.run.subscribe",
+        "chat.run.unsubscribe",
+        "chat.session.subscribe",
+        "chat.session.unsubscribe",
+        "chat.session.client.declare",
+        "chat.tool.result"
+      ]
+    },
+    "serverMethod": {
+      "enum": [
+        "chat.ready",
+        "chat.event",
+        "chat.session.event",
+        "chat.username",
+        "chat.admin"
+      ]
+    },
+    "emptyParams": {
+      "type": "object",
+      "maxProperties": 0
+    },
+    "runIdParams": {
+      "type": "object",
+      "required": ["runId"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": true
+    },
+    "sessionIdParams": {
+      "type": "object",
+      "required": ["sessionId"],
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": true
+    },
+    "attachmentInput": {
+      "type": "object",
+      "required": ["name", "path"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "mime": { "type": ["string", "null"] },
+        "size": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "additionalProperties": true
+    },
+    "createRunParams": {
+      "type": "object",
+      "required": ["sessionId"],
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1 },
+        "agentId": { "type": ["integer", "null"] },
+        "message": { "type": ["string", "null"] },
+        "attachments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/attachmentInput" }
+        },
+        "clientRequestId": { "type": ["string", "null"] },
+        "kbIds": {
+          "type": ["array", "null"],
+          "items": { "type": "integer" }
+        },
+        "modelId": { "type": ["integer", "null"] },
+        "skillIds": {
+          "type": ["array", "null"],
+          "items": { "type": "integer" }
+        },
+        "projectId": { "type": ["integer", "null"] },
+        "clientType": { "type": ["string", "null"] },
+        "capabilitiesVersion": { "type": ["string", "null"] },
+        "clientTools": { "type": ["array", "null"] }
+      },
+      "additionalProperties": true
+    },
+    "runSubscribeParams": {
+      "type": "object",
+      "required": ["runId"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1 },
+        "afterSeq": { "type": "integer", "minimum": 0, "default": 0 }
+      },
+      "additionalProperties": true
+    },
+    "clientDeclareParams": {
+      "type": "object",
+      "required": ["sessionId", "capabilitiesVersion"],
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1 },
+        "clientType": { "type": ["string", "null"] },
+        "capabilitiesVersion": { "type": "string", "minLength": 1 },
+        "tools": { "type": ["array", "null"] }
+      },
+      "additionalProperties": true
+    },
+    "toolResultParams": {
+      "type": "object",
+      "required": ["runId", "callId", "ok"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1 },
+        "callId": { "type": "string", "minLength": 1 },
+        "ok": { "type": "boolean" },
+        "result": { "type": ["string", "null"] },
+        "error": { "type": ["string", "null"] },
+        "mediaFileId": { "type": ["integer", "null"] },
+        "workspacePath": { "type": ["string", "null"] }
+      },
+      "additionalProperties": true
+    },
+    "methodParams": {
+      "oneOf": [
+        {
+          "properties": {
+            "method": { "const": "chat.ping" },
+            "params": { "$ref": "#/$defs/emptyParams" }
+          }
+        },
+        {
+          "required": ["params"],
+          "properties": {
+            "method": { "const": "chat.run.create" },
+            "params": { "$ref": "#/$defs/createRunParams" }
+          }
+        },
+        {
+          "required": ["params"],
+          "properties": {
+            "method": { "enum": ["chat.run.get", "chat.run.cancel", "chat.run.unsubscribe"] },
+            "params": { "$ref": "#/$defs/runIdParams" }
+          }
+        },
+        {
+          "required": ["params"],
+          "properties": {
+            "method": { "const": "chat.run.subscribe" },
+            "params": { "$ref": "#/$defs/runSubscribeParams" }
+          }
+        },
+        {
+          "required": ["params"],
+          "properties": {
+            "method": { "enum": ["chat.session.subscribe", "chat.session.unsubscribe"] },
+            "params": { "$ref": "#/$defs/sessionIdParams" }
+          }
+        },
+        {
+          "required": ["params"],
+          "properties": {
+            "method": { "const": "chat.session.client.declare" },
+            "params": { "$ref": "#/$defs/clientDeclareParams" }
+          }
+        },
+        {
+          "required": ["params"],
+          "properties": {
+            "method": { "const": "chat.tool.result" },
+            "params": { "$ref": "#/$defs/toolResultParams" }
+          }
+        }
+      ]
+    },
+    "clientRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/id" },
+        "method": { "$ref": "#/$defs/clientMethod" },
+        "params": { "type": "object" }
+      },
+      "allOf": [{ "$ref": "#/$defs/methodParams" }]
+    },
+    "clientNotification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jsonrpc", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "method": { "$ref": "#/$defs/clientMethod" },
+        "params": { "type": "object" }
+      },
+      "allOf": [{ "$ref": "#/$defs/methodParams" }]
+    },
+    "readyParams": {
+      "type": "object",
+      "required": ["connectionId", "serverTime"],
+      "properties": {
+        "connectionId": { "type": "string", "minLength": 1 },
+        "serverTime": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": true
+    },
+    "runEventV1": {
+      "type": "object",
+      "required": ["specversion", "type", "id", "time", "subject", "sequence", "data"],
+      "properties": {
+        "specversion": { "const": "1.0" },
+        "type": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "time": { "type": "string", "format": "date-time" },
+        "subject": { "type": "string", "pattern": "^run/.+" },
+        "sequence": { "type": "integer", "minimum": 1 },
+        "data": { "type": ["object", "array", "string", "number", "boolean", "null"] }
+      },
+      "additionalProperties": true
+    },
+    "runEventNotificationParams": {
+      "type": "object",
+      "required": ["runId", "sessionId", "seq", "timestamp", "event"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1 },
+        "sessionId": { "type": "string", "minLength": 1 },
+        "seq": { "type": "integer", "minimum": 1 },
+        "timestamp": { "type": "integer", "minimum": 0 },
+        "event": {},
+        "eventV1": { "$ref": "#/$defs/runEventV1" }
+      },
+      "additionalProperties": true
+    },
+    "serverNotification": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["jsonrpc", "method", "params"],
+          "properties": {
+            "jsonrpc": { "const": "2.0" },
+            "method": { "const": "chat.ready" },
+            "params": { "$ref": "#/$defs/readyParams" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["jsonrpc", "method", "params"],
+          "properties": {
+            "jsonrpc": { "const": "2.0" },
+            "method": { "enum": ["chat.event", "chat.session.event"] },
+            "params": { "$ref": "#/$defs/runEventNotificationParams" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["jsonrpc", "method"],
+          "properties": {
+            "jsonrpc": { "const": "2.0" },
+            "method": { "enum": ["chat.username", "chat.admin"] },
+            "params": { "type": "object" }
+          }
+        }
+      ]
+    },
+    "chatRunSnapshot": {
+      "type": "object",
+      "required": ["runId", "sessionId", "status"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1 },
+        "sessionId": { "type": "string", "minLength": 1 },
+        "agentId": { "type": ["integer", "null"] },
+        "status": { "type": "string", "minLength": 1 },
+        "inputText": { "type": ["string", "null"] },
+        "attachments": { "type": ["string", "null"] },
+        "snapshotSeq": { "type": ["integer", "null"], "minimum": 0 },
+        "errorCode": { "type": ["string", "null"] },
+        "errorMessage": { "type": ["string", "null"] },
+        "startedTime": { "type": ["string", "number", "null"] },
+        "finishedTime": { "type": ["string", "number", "null"] },
+        "createTime": { "type": ["string", "number", "null"] },
+        "skippedSkillIds": {
+          "type": "array",
+          "items": { "type": "integer" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "success": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jsonrpc", "id", "result"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/id" },
+        "result": {}
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jsonrpc", "id", "error"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/id" },
+        "error": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "integer" },
+            "message": { "type": "string", "minLength": 1 },
+            "data": {}
+          }
+        }
+      }
+    }
+  }
+}

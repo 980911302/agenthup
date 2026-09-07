@@ -1,5 +1,6 @@
 package com.ruoyi.system.ai.sse;
 
+import com.agenthub.protocol.event.LegacyEventTypes;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
@@ -54,7 +55,7 @@ public final class ChatEventJson
     public static String reasoning(String text, String stepId, String parentStepId)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "reasoning");
+        o.put("type", LegacyEventTypes.REASONING);
         o.put("text", text);
         putOwner(o, parentStepId);
         putStep(o, stepId, parentStepId);
@@ -92,7 +93,7 @@ public final class ChatEventJson
     public static String toolStart(String name, String source, String owner, String args, String stepId)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "tool_start");
+        o.put("type", LegacyEventTypes.TOOL_START);
         o.put("name", name);
         o.put("source", source);
         putOwner(o, owner);
@@ -117,7 +118,7 @@ public final class ChatEventJson
                                              String args, String owner, String stepId)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "tool_confirm_required");
+        o.put("type", LegacyEventTypes.TOOL_CONFIRM_REQUIRED);
         o.put("confirmId", confirmId);
         o.put("name", name);
         o.put("source", source);
@@ -134,7 +135,7 @@ public final class ChatEventJson
                                          String owner, String stepId)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "tool_call_request");
+        o.put("type", LegacyEventTypes.TOOL_CALL_REQUEST);
         o.put("callId", callId);
         o.put("name", name);
         o.put("args", args);
@@ -149,7 +150,7 @@ public final class ChatEventJson
     public static String contextCleaned(int tokensBefore, int tokensAfter, int pairsCleared)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "context_cleaned");
+        o.put("type", LegacyEventTypes.CONTEXT_CLEANED);
         o.put("tokensBefore", tokensBefore);
         o.put("tokensAfter", tokensAfter);
         o.put("pairsCleared", pairsCleared);
@@ -170,7 +171,7 @@ public final class ChatEventJson
     public static String mediaGated(int accepted, List<Map<String, Object>> rejected)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "media_gated");
+        o.put("type", LegacyEventTypes.MEDIA_GATED);
         o.put("accepted", accepted);
         JSONArray arr = new JSONArray();
         if (rejected != null)
@@ -185,7 +186,7 @@ public final class ChatEventJson
     public static String contextOverflowTrimmed(int tokensBefore, int tokensAfter, int turnsDropped)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "context_overflow_trimmed");
+        o.put("type", LegacyEventTypes.CONTEXT_OVERFLOW_TRIMMED);
         o.put("tokensBefore", tokensBefore);
         o.put("tokensAfter", tokensAfter);
         o.put("turnsDropped", turnsDropped);
@@ -221,7 +222,7 @@ public final class ChatEventJson
                                  String stepId)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "tool_end");
+        o.put("type", LegacyEventTypes.TOOL_END);
         o.put("name", name);
         o.put("source", source);
         o.put("args", args);
@@ -256,7 +257,7 @@ public final class ChatEventJson
     public static String agentStart(String name, String agentCode, String owner, String invId)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "agent_start");
+        o.put("type", LegacyEventTypes.AGENT_START);
         o.put("name", name);
         o.put("agentCode", agentCode);
         putOwner(o, owner);
@@ -284,7 +285,7 @@ public final class ChatEventJson
                                   String owner, String invId)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "agent_end");
+        o.put("type", LegacyEventTypes.AGENT_END);
         o.put("name", name);
         o.put("result", result);
         o.put("ok", ok);
@@ -304,7 +305,7 @@ public final class ChatEventJson
     public static String text(String text, String parentStepId, String stepId)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "text");
+        o.put("type", LegacyEventTypes.TEXT);
         o.put("text", text);
         putOwner(o, parentStepId);
         putStep(o, stepId, parentStepId);
@@ -363,7 +364,7 @@ public final class ChatEventJson
     public static String done(JSONObject usage, JSONObject context)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "done");
+        o.put("type", LegacyEventTypes.DONE);
         if (usage != null)
         {
             o.put("usage", usage);
@@ -378,7 +379,7 @@ public final class ChatEventJson
     public static String error(String message)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "error");
+        o.put("type", LegacyEventTypes.ERROR);
         o.put("message", message);
         return o.toJSONString();
     }
@@ -394,7 +395,7 @@ public final class ChatEventJson
                             String owner, String stepId, String producerStepId)
     {
         JSONObject o = new JSONObject();
-        o.put("type", "ui");
+        o.put("type", LegacyEventTypes.UI);
         o.put("name", name);
         o.put("schemaVersion", schemaVersion);
         if (eventId != null && !eventId.isEmpty())

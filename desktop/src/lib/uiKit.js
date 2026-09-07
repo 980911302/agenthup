@@ -6,15 +6,33 @@
 import { configureUiBridge } from '@agenthub-cloud/ui'
 import request from '../api/request'
 import { getToken } from '../utils/auth'
+import { client } from './chatClient'
 import {
   getWorkspaceTree, getWorkspaceFile, uploadWorkspaceFile, deleteWorkspaceFile,
   clearWorkspace, workspaceFileDownloadUrl, downloadWorkspaceFileBlob, downloadWorkspaceZipBlob
 } from '../api/workspace'
-import { saveWorkspaceFileToUserFiles } from '../api/userFile'
-import { getKbDocPreview, downloadKbDocument, listKbDoc, listKbOptions } from '../api/kb'
 import { getToolResult, getSpecialEvents } from '../api/session'
 import { useAuthStore } from '../stores/auth'
 import { useChatStore } from '../stores/chat'
+
+function saveBlob(blob, filename) {
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.URL.revokeObjectURL(url)
+}
+
+async function downloadUserFile(fileId, filename) {
+  saveBlob(await client.files.download(fileId), filename || 'file')
+}
+
+async function downloadKnowledgeDocument(kbId, docId, filename) {
+  saveBlob(await client.knowledgeBases.downloadDocument(kbId, docId), filename || 'document')
+}
 
 export function initUiBridge() {
   configureUiBridge({
@@ -35,12 +53,47 @@ export function initUiBridge() {
       downloadBlob: downloadWorkspaceFileBlob,
       downloadZipBlob: downloadWorkspaceZipBlob
     },
-    userFile: { saveFromWorkspace: saveWorkspaceFileToUserFiles },
+    userFile: {
+      saveFromWorkspace: client.files.saveFromWorkspace,
+      list: client.files.list,
+      quota: client.files.quota,
+      upload: client.files.upload,
+      rename: client.files.rename,
+      remove: client.files.remove,
+      previewUrl: client.files.previewUrl,
+      readText: client.files.readText,
+      downloadToDevice: downloadUserFile
+    },
     kb: {
-      getDocPreview: getKbDocPreview,
-      downloadDocument: downloadKbDocument,
-      listDoc: listKbDoc,
-      listOptions: listKbOptions
+      getDocPreview: client.knowledgeBases.previewDocument,
+      downloadDocument: client.knowledgeBases.downloadDocument,
+      listDoc: client.knowledgeBases.listDocuments,
+      listOptions: client.knowledgeBases.options,
+      desktop: client.knowledgeBases.desktop,
+      create: client.knowledgeBases.create,
+      update: client.knowledgeBases.update,
+      remove: client.knowledgeBases.remove,
+      getDocument: client.knowledgeBases.getDocument,
+      subscribeDocumentEvents: client.knowledgeBases.subscribeDocumentEvents,
+      uploadDocument: client.knowledgeBases.uploadDocument,
+      reprocessDocument: client.knowledgeBases.reprocessDocument,
+      renameDocument: client.knowledgeBases.renameDocument,
+      removeDocuments: client.knowledgeBases.removeDocuments,
+      graphDocuments: client.knowledgeBases.graphDocuments,
+      exploreGraph: client.knowledgeBases.exploreGraph,
+      graphEntity: client.knowledgeBases.graphEntity,
+      graphRelation: client.knowledgeBases.graphRelation,
+      downloadToDevice: downloadKnowledgeDocument
+    },
+    resources: {
+      desktop: client.resources.desktop,
+      get: client.resources.get,
+      create: client.resources.create,
+      update: client.resources.update,
+      remove: client.resources.remove,
+      listFiles: client.resources.listFiles,
+      uploadFile: client.resources.uploadFile,
+      removeFile: client.resources.removeFile
     }
   })
 }

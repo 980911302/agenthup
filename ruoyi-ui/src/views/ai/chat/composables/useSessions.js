@@ -134,7 +134,7 @@ export function useSessions(options = {}) {
   function loadSessions(options = {}) {
     const silent = options.silent === true
     if (!silent) sessionLoading.value = true
-    listSession(buildSessionQuery()).then((res) => {
+    return listSession(buildSessionQuery()).then((res) => {
       sessions.value = res.rows || []
       if (!initialSessionRestored) {
         initialSessionRestored = true
@@ -175,8 +175,14 @@ export function useSessions(options = {}) {
     }
   }
 
-  async function switchSession(s) {
-    if (!s || !s.sessionId) return
+  async function switchSession(session) {
+    // 旧本地 SessionSidebar 抛完整会话对象；@agenthub-cloud/ui 抛 sessionId。
+    // 在 composable 边界统一形状，内部继续使用完整元数据恢复智能体和知识库。
+    const sessionId = typeof session === 'object' ? session?.sessionId : session
+    if (!sessionId) return
+    const s = typeof session === 'object'
+      ? session
+      : (sessions.value.find(item => String(item.sessionId) === String(sessionId)) || { sessionId })
     if (currentSessionId.value === s.sessionId) return
     const version = ++sessionSwitchVersion
     currentSessionId.value = s.sessionId
@@ -260,14 +266,23 @@ export function useSessions(options = {}) {
     run.watchSession(conversationId.value)
   }
 
-  function deleteSession(s) {
-    proxy.$modal.confirm('确认删除会话「' + (s.title || '新会话') + '」？').then(() => {
-      return apiDelSession(s.sessionId)
-    }).then(() => {
+  async function deleteSession(session) {
+    // 组件库侧栏只抛 sessionId；保留对象入参兼容内部及旧调用方。
+    const sessionId = typeof session === 'object' ? session?.sessionId : session
+    if (!sessionId) return false
+    const s = typeof session === 'object'
+      ? session
+      : (sessions.value.find(item => String(item.sessionId) === String(sessionId)) || { sessionId })
+    try {
+      await proxy.$modal.confirm('确认删除会话「' + (s.title || '新会话') + '」？')
+      await apiDelSession(s.sessionId)
       sessions.value = sessions.value.filter(x => x.sessionId !== s.sessionId)
       if (currentSessionId.value === s.sessionId) newConversation()
       proxy.$modal.msgSuccess('已删除')
-    }).catch(() => {})
+      return true
+    } catch (_) {
+      return false
+    }
   }
 
   /**

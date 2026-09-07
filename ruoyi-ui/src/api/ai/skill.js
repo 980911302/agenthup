@@ -1,5 +1,13 @@
 import request from '@/utils/request'
 
+// 当前用户已经拥有、可在本轮对话中 @ 的私有技能
+export function listSkillOptions() {
+  return request({
+    url: '/ai/skill/options',
+    method: 'get'
+  })
+}
+
 // 查询技能列表
 export function listSkill(query) {
   return request({

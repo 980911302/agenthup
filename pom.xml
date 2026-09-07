@@ -17,6 +17,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <java.version>17</java.version>
+        <agenthub.protocol.version>0.1.0</agenthub.protocol.version>
         <spring-boot.version>3.5.14</spring-boot.version>
         <mybatis-spring-boot.version>3.0.5</mybatis-spring-boot.version>
         <druid.version>1.2.28</druid.version>
@@ -201,6 +202,12 @@
 
             <!-- AI 平台稳定契约（纯 Java DTO / Port） -->
             <dependency>
+                <groupId>com.agenthub</groupId>
+                <artifactId>agenthub-protocol</artifactId>
+                <version>${agenthub.protocol.version}</version>
+            </dependency>
+
+            <dependency>
                 <groupId>com.ruoyi</groupId>
                 <artifactId>ai-contract</artifactId>
                 <version>${ruoyi.version}</version>
@@ -241,6 +248,7 @@
     </dependencyManagement>
 
     <modules>
+        <module>agenthub-protocol</module>
         <module>ai-contract</module>
         <module>ai-runtime</module>
         <module>ai-kb</module>

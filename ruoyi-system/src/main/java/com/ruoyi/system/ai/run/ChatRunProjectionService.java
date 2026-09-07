@@ -1,5 +1,6 @@
 package com.ruoyi.system.ai.run;
 
+import com.agenthub.protocol.event.LegacyEventTypes;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.system.ai.ContextFileStore;
@@ -76,7 +77,7 @@ public class ChatRunProjectionService
             return false;
         }
         String type = event.getString("type");
-        if ("text".equals(type) || "reasoning".equals(type))
+        if (LegacyEventTypes.TEXT.equals(type) || LegacyEventTypes.REASONING.equals(type))
         {
             RunBuffer buffer = appendChunk(envelope, event, type);
             if (!buffer.shouldCheckpoint(envelope.getTimestamp()))
@@ -130,7 +131,7 @@ public class ChatRunProjectionService
         String stepId = event.getString("stepId");
         if (stepId == null || stepId.isBlank())
         {
-            stepId = "text".equals(type)
+            stepId = LegacyEventTypes.TEXT.equals(type)
                     ? (owner == null ? "answer" : owner)
                     : "reasoning:" + (owner == null ? "main" : owner);
         }
@@ -139,7 +140,7 @@ public class ChatRunProjectionService
                 ignored -> new RunBuffer(envelope.getTimestamp()));
         // 主回答在前端/持久化模型中统一叫 content；text 只是传输层的 chunk 事件名。
         // 若把 text 原样落库，运行中恢复会跳过这一步，只显示检查点之后的半截回答。
-        String projectionType = "text".equals(type)
+        String projectionType = LegacyEventTypes.TEXT.equals(type)
                 ? (owner != null ? "agent" : "content") : type;
         ChunkBuffer buffer = runBuffer.chunks.computeIfAbsent(stableStepId,
                 ignored -> new ChunkBuffer(stableStepId, owner, projectionType, envelope.getSeq()));
@@ -175,12 +176,14 @@ public class ChatRunProjectionService
         String parent = firstNonBlank(event.getString("parentStepId"), event.getString("owner"));
         String stepId = firstNonBlank(event.getString("stepId"), event.getString("toolCallId"), event.getString("invId"));
 
-        if ("tool_start".equals(type) || "tool_confirm_required".equals(type) || "tool_end".equals(type))
+        if (LegacyEventTypes.TOOL_START.equals(type)
+                || LegacyEventTypes.TOOL_CONFIRM_REQUIRED.equals(type)
+                || LegacyEventTypes.TOOL_END.equals(type))
         {
             if (stepId == null) stepId = "tool:" + seq;
-            String status = "tool_end".equals(type)
+            String status = LegacyEventTypes.TOOL_END.equals(type)
                     ? (Boolean.TRUE.equals(event.getBoolean("ok")) ? "SUCCEEDED" : "FAILED")
-                    : ("tool_confirm_required".equals(type) ? "WAITING" : "RUNNING");
+                    : (LegacyEventTypes.TOOL_CONFIRM_REQUIRED.equals(type) ? "WAITING" : "RUNNING");
             AiChatRunStep step = base(runId, sessionId, stepId, parent, "tool", status, seq, seq);
             step.setName(event.getString("name"));
             step.setSource(event.getString("source"));
@@ -189,7 +192,7 @@ public class ChatRunProjectionService
             step.setOutputData(event.getString("result"));
             step.setAttachments(jsonString(event.get("attachments")));
             step.setDurationMs(event.getLong("ms"));
-            if ("tool_end".equals(type))
+            if (LegacyEventTypes.TOOL_END.equals(type))
             {
                 step.setSuccess(Boolean.TRUE.equals(event.getBoolean("ok")) ? "0" : "1");
                 step.setFinishedTime(new Date());
@@ -199,17 +202,17 @@ public class ChatRunProjectionService
             return;
         }
 
-        if ("agent_start".equals(type) || "agent_end".equals(type))
+        if (LegacyEventTypes.AGENT_START.equals(type) || LegacyEventTypes.AGENT_END.equals(type))
         {
             if (stepId == null) stepId = "agent:" + seq;
-            String status = "agent_end".equals(type)
+            String status = LegacyEventTypes.AGENT_END.equals(type)
                     ? (Boolean.TRUE.equals(event.getBoolean("ok")) ? "SUCCEEDED" : "FAILED") : "RUNNING";
             AiChatRunStep step = base(runId, sessionId, stepId, parent, "agent", status, seq, seq);
             step.setName(event.getString("name"));
             step.setSource(event.getString("agentCode"));
             step.setOutputData(event.getString("result"));
             step.setDurationMs(event.getLong("ms"));
-            if ("agent_end".equals(type))
+            if (LegacyEventTypes.AGENT_END.equals(type))
             {
                 step.setSuccess(Boolean.TRUE.equals(event.getBoolean("ok")) ? "0" : "1");
                 step.setFinishedTime(new Date());
@@ -229,15 +232,15 @@ public class ChatRunProjectionService
             return;
         }
 
-        if ("ui".equals(type))
+        if (LegacyEventTypes.UI.equals(type))
         {
             return;
         }
 
         if (isTerminal(type))
         {
-            String status = "done".equals(type) ? "SUCCEEDED"
-                    : ("cancelled".equals(type) ? "CANCELLED" : "FAILED");
+            String status = LegacyEventTypes.DONE.equals(type) ? "SUCCEEDED"
+                    : (LegacyEventTypes.CANCELLED.equals(type) ? "CANCELLED" : "FAILED");
             stepMapper.markOpenTerminal(runId, status, seq);
         }
     }
@@ -272,8 +275,8 @@ public class ChatRunProjectionService
 
     private static boolean isTerminal(String type)
     {
-        return "done".equals(type) || "error".equals(type)
-                || "cancelled".equals(type) || "interrupted".equals(type);
+        return LegacyEventTypes.DONE.equals(type) || LegacyEventTypes.ERROR.equals(type)
+                || LegacyEventTypes.CANCELLED.equals(type) || LegacyEventTypes.INTERRUPTED.equals(type);
     }
 
     private static String firstNonBlank(String... values)

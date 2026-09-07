@@ -1,0 +1,17 @@
+{
+  "jsonrpc": "2.0",
+  "id": "req-1",
+  "method": "chat.run.create",
+  "params": {
+    "sessionId": "session-1",
+    "agentId": 7,
+    "message": "你好",
+    "attachments": [
+      { "name": "a.txt", "path": "files/a.txt", "mime": "text/plain", "size": 12 }
+    ],
+    "kbIds": [],
+    "skillIds": [3],
+    "clientType": "desktop",
+    "capabilitiesVersion": "1"
+  }
+}

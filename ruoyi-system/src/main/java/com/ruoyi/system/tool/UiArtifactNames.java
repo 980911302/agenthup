@@ -8,13 +8,13 @@ import java.util.Map;
 public final class UiArtifactNames
 {
     /** 知识库检索引用,挂到本轮回答下方的引用折叠 */
-    public static final String KB_REFERENCES = "kb.references";
+    public static final String KB_REFERENCES = com.agenthub.protocol.artifact.UiArtifactNames.KB_REFERENCES;
 
     /** 本轮实时 token 用量(过程量,不落库) */
-    public static final String RUN_TOKEN_USAGE = "run.tokenUsage";
+    public static final String RUN_TOKEN_USAGE = com.agenthub.protocol.artifact.UiArtifactNames.RUN_TOKEN_USAGE;
 
     /** 本轮 Agent 对会话工作区造成的文件变化 */
-    public static final String WORKSPACE_CHANGES = "workspace.changes";
+    public static final String WORKSPACE_CHANGES = com.agenthub.protocol.artifact.UiArtifactNames.WORKSPACE_CHANGES;
 
     public enum MergePolicy
     {
@@ -62,11 +62,14 @@ public final class UiArtifactNames
     }
 
     private static final Map<String, Spec> SPECS = Map.of(
-            KB_REFERENCES, new Spec(KB_REFERENCES, 2, 16 * 1024,
+            KB_REFERENCES, new Spec(KB_REFERENCES,
+                    com.agenthub.protocol.artifact.UiArtifactNames.KB_REFERENCES_VERSION, 16 * 1024,
                     MergePolicy.MERGE, Persistence.SESSION, Scope.RUN, 0),
-            RUN_TOKEN_USAGE, new Spec(RUN_TOKEN_USAGE, 1, 2 * 1024,
+            RUN_TOKEN_USAGE, new Spec(RUN_TOKEN_USAGE,
+                    com.agenthub.protocol.artifact.UiArtifactNames.RUN_TOKEN_USAGE_VERSION, 2 * 1024,
                     MergePolicy.REPLACE, Persistence.NONE, Scope.RUN, 500),
-            WORKSPACE_CHANGES, new Spec(WORKSPACE_CHANGES, 1, 64 * 1024,
+            WORKSPACE_CHANGES, new Spec(WORKSPACE_CHANGES,
+                    com.agenthub.protocol.artifact.UiArtifactNames.WORKSPACE_CHANGES_VERSION, 64 * 1024,
                     MergePolicy.APPEND, Persistence.SESSION, Scope.RUN, 0)
     );
 

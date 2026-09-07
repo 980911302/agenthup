@@ -8,9 +8,7 @@ import { ChatWelcome } from '@agenthub-cloud/ui'
 import { MessageInput } from '@agenthub-cloud/ui'
 import { WorkspaceDrawer } from '@agenthub-cloud/ui'
 import SettingsModal from '../components/SettingsModal.vue'
-import KbView from './KbView.vue'
-import ResourceView from './ResourceView.vue'
-import FilesView from './FilesView.vue'
+import { FilesView, KnowledgeBaseView as KbView, ResourceView } from '@agenthub-cloud/ui/pages'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
 import { useTheme } from '@agenthub-cloud/ui'
@@ -19,8 +17,6 @@ import { buildTurns } from '@agenthub-cloud/chat'
 import { colorOf } from '@agenthub-cloud/ui'
 import { listAllAgent } from '../api/agent'
 import { listModelOptions } from '../api/model'
-import { listSkillOptions } from '../api/skill'
-import { listDesktopKbs } from '../api/kb'
 import {
   delSession, getSessionTimeline, getSessionUserMessages, listSession, saveSessionKbs
 } from '../api/session'
@@ -30,7 +26,7 @@ import { createProject, deleteProject, getProject, listProject, updateProject } 
 import { ProjectDialog } from '@agenthub-cloud/ui'
 import { genId } from '../utils/id'
 import { confirmDanger, toast } from '@agenthub-cloud/ui'
-import { clientTools } from '../lib/chatClient'
+import { client, clientTools } from '../lib/chatClient'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -173,7 +169,7 @@ async function loadAgents() {
 }
 
 async function loadRuntimeOptions() {
-  const [models, skills] = await Promise.allSettled([listModelOptions(), listSkillOptions()])
+  const [models, skills] = await Promise.allSettled([listModelOptions(), client.resources.options()])
   chat.models = models.status === 'fulfilled' ? (models.value.data || []) : []
   chat.skills = skills.status === 'fulfilled'
     ? (skills.value.data || []).filter(skill => String(skill?.visibility || '').toUpperCase() === 'PRIVATE')
@@ -187,7 +183,7 @@ async function loadRuntimeOptions() {
 async function loadKbs() {
   chat.kbLoading = true
   try {
-    const res = await listDesktopKbs({ status: '0' })
+    const res = await client.knowledgeBases.desktop({ status: '0' })
     chat.kbs = res.data || []
   } catch (_) {
     chat.kbs = []
@@ -750,6 +746,7 @@ onBeforeUnmount(() => {
                     :skill-ids="chat.skillIds"
                     :context-usage="contextUsage"
                     :show-meter="false"
+                    context-meter-detail-mode="summary"
                     :session-id="conversationId"
                     :connection-state="run.connectionState.value"
                     :kbs="chat.kbs"
@@ -787,6 +784,7 @@ onBeforeUnmount(() => {
           :skill-ids="chat.skillIds"
           :context-usage="contextUsage"
           :show-meter="true"
+          context-meter-detail-mode="summary"
           :session-id="conversationId"
           :connection-state="run.connectionState.value"
           :kbs="chat.kbs"

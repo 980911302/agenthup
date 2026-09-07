@@ -1,5 +1,8 @@
 package com.ruoyi.web.websocket.chat;
 
+import com.agenthub.protocol.AgentHubProtocol;
+import com.agenthub.protocol.event.LegacyEventTypes;
+import com.agenthub.protocol.rpc.ChatRpcMethods;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.system.ai.run.ChatRunEventEnvelope;
@@ -44,7 +47,8 @@ public class ChatSubscriptionRegistry implements RunSubscriberPresence
      * 从 run 通道取(带 seq 去重与回放)，这里再推一遍只会重复放大流量。
      */
     private static final Set<String> LIFECYCLE_TYPES =
-            Set.of("run_status", "done", "error", "cancelled", "interrupted");
+            Set.of(LegacyEventTypes.RUN_STATUS, LegacyEventTypes.DONE, LegacyEventTypes.ERROR,
+                    LegacyEventTypes.CANCELLED, LegacyEventTypes.INTERRUPTED);
 
     private final TaskExecutor sendExecutor;
     private final ConcurrentHashMap<String, Connection> connections = new ConcurrentHashMap<>();
@@ -229,8 +233,8 @@ public class ChatSubscriptionRegistry implements RunSubscriberPresence
         params.put("event", event);
         putStandardEvent(params, envelope);
         JSONObject notification = new JSONObject();
-        notification.put("jsonrpc", "2.0");
-        notification.put("method", "chat.session.event");
+        notification.put("jsonrpc", AgentHubProtocol.JSON_RPC_VERSION);
+        notification.put("method", ChatRpcMethods.SESSION_EVENT);
         notification.put("params", params);
         String json = notification.toJSONString();
         for (Connection connection : watchers.values())
@@ -308,8 +312,8 @@ public class ChatSubscriptionRegistry implements RunSubscriberPresence
             }
             putStandardEvent(params, envelope);
             JSONObject notification = new JSONObject();
-            notification.put("jsonrpc", "2.0");
-            notification.put("method", "chat.event");
+            notification.put("jsonrpc", AgentHubProtocol.JSON_RPC_VERSION);
+            notification.put("method", ChatRpcMethods.EVENT);
             notification.put("params", params);
             if (connection.send(notification.toJSONString()))
             {

@@ -2,6 +2,7 @@ package com.ruoyi.system.ai.agent;
 
 import com.ruoyi.system.ai.event.ChatEventSink;
 import com.ruoyi.system.ai.memory.ChatMessageMapperTestSupport;
+import com.ruoyi.system.tool.AiToolProperties;
 import com.ruoyi.system.tool.channel.ChannelToolBroker;
 import com.ruoyi.system.tool.channel.ChannelToolDef;
 import com.ruoyi.system.tool.channel.ChannelToolProperties;
@@ -34,6 +35,7 @@ class AgentContextFactoryChannelToolTest
         props.overrideForTest(true, List.of(), 120, 16, 32);
         ChatMessageMapperTestSupport.setField(factory, "channelToolBroker", broker);
         ChatMessageMapperTestSupport.setField(factory, "channelToolProperties", props);
+        ChatMessageMapperTestSupport.setField(factory, "aiToolProperties", new AiToolProperties());
         ChatMessageMapperTestSupport.setField(factory, "recorder",
                 mock(com.ruoyi.system.ai.memory.ChatMessageRecorder.class));
     }

@@ -3,6 +3,7 @@
  * 在 main.js 里 pinia 激活后调用一次 initUiBridge();getter 惰性求值。
  */
 import { configureUiBridge } from '@agenthub-cloud/ui'
+import { shallowRef } from 'vue'
 import request from '@/utils/request'
 import { getToken } from '@/utils/auth'
 import {
@@ -13,6 +14,14 @@ import {
 import { getKbDocPreview, downloadKbDocument, listKbDoc } from '@/api/ai/kb'
 import { getToolResult, getSpecialEvents } from '@/api/ai/session'
 import useUserStore from '@/store/modules/user'
+
+// ChatMessage 通过桥把历史轮次的 skillIds 映射为技能名称。保持为 ref，
+// 聊天页异步加载选项后，已经渲染的历史消息也会立即补上技能标签。
+const uiSkillOptions = shallowRef([])
+
+export function setUiSkillOptions(skills) {
+  uiSkillOptions.value = Array.isArray(skills) ? skills : []
+}
 
 /** blob 下载(桌面版等价复刻:请求 blob 后触发浏览器另存)。ruoyi 的 api 层没有这对函数。 */
 async function downloadWorkspaceFileBlob(sessionId, path, filename, projectId) {
@@ -71,7 +80,7 @@ export function initUiBridge() {
     getToolResult,
     getSpecialEvents,
     getUser: () => useUserStore(),
-    getSkills: () => [],
+    getSkills: () => uiSkillOptions.value,
     workspace: {
       getTree: getWorkspaceTree,
       getFile: getWorkspaceFile,

@@ -15,11 +15,11 @@ importers:
         specifier: ^1.80.0
         version: 1.80.0
       '@agenthub-cloud/chat':
-        specifier: ^0.1.0
-        version: 0.1.0(vue@3.5.26)
+        specifier: ^0.2.1
+        version: 0.2.1(vue@3.5.26)
       '@agenthub-cloud/ui':
-        specifier: ^0.1.2
-        version: 0.1.2(@agenthub-cloud/chat@0.1.0(vue@3.5.26))(vue@3.5.26)
+        specifier: ^0.2.0
+        version: 0.2.0(@agenthub-cloud/chat@0.2.1(vue@3.5.26))(three@0.185.1)(vue@3.5.26)
       '@element-plus/icons-vue':
         specifier: 2.3.2
         version: 2.3.2(vue@3.5.26)
@@ -130,18 +130,15 @@ packages:
     resolution: {integrity: sha512-tzI353gW1nXPpnC7VTa3JjMg+3cp77qOLUFO0vucPTfF+q5R6sQsNsIqVTbRIb7RSypn14nBa4yfkOe9ThxASw==}
     engines: {node: '>=12'}
 
-  '@agenthub-cloud/chat@0.1.0':
-    resolution: {integrity: sha512-h/eHG9Dx4bkQuz/rWK1BGujgRQJwUJo3k4G/VmWSW8YQRdpEaZF0RKX40PBEEelcqk4bkHiGhlS9bbchWsuaIQ==, tarball: https://npm.pkg.github.com/download/@agenthub-cloud/chat/0.1.0/9e32ca796e2a20d7948110e5bbf1140b65a30152}
+  '@agenthub-cloud/chat@0.2.1':
+    resolution: {integrity: sha512-44wnpx2j01bvkcYIbrSxg0YBnpJHDjWjSTxid824TOMzBOC03C8IjU+VY2P6fgS2DPTEHxuzwEgz++Ak2npUWw==, tarball: https://npm.pkg.github.com/download/@agenthub-cloud/chat/0.2.1/48633003f17e9ef8c02dbe1d7fcfc2f9ad46d708}
     peerDependencies:
       vue: ^3.0.0
-    peerDependenciesMeta:
-      vue:
-        optional: true
 
-  '@agenthub-cloud/ui@0.1.2':
-    resolution: {integrity: sha512-qoK4178o+QFEBPqWbDdAdnMGCAqKElOEaDrfjMRn0bE2IWu6/5/UgrGxp2+abWyHt+ThgionP6+fn+rZ0RKkfQ==, tarball: https://npm.pkg.github.com/download/@agenthub-cloud/ui/0.1.2/ab8d1a921f372455ecf7734be2320c9b1f334ee8}
+  '@agenthub-cloud/ui@0.2.0':
+    resolution: {integrity: sha512-Mu/O4hfiI68F8lc4QbxY9QeyMpjTfSZ3nmLNlorH+03yTGa3g4ZiaQIBI+wQbdOau4sJGlwxdvmlUsh7zeOULw==, tarball: https://npm.pkg.github.com/download/@agenthub-cloud/ui/0.2.0/0a33f373b86e6d32af227d0db6a7c3cb66bff6e3}
     peerDependencies:
-      '@agenthub-cloud/chat': '>=0.1.0'
+      '@agenthub-cloud/chat': '>=0.2.0'
       vue: ^3.0.0
 
   '@antfu/utils@0.7.10':
@@ -2700,16 +2697,21 @@ snapshots:
     transitivePeerDependencies:
       - preact-render-to-string
 
-  '@agenthub-cloud/chat@0.1.0(vue@3.5.26)':
-    optionalDependencies:
+  '@agenthub-cloud/chat@0.2.1(vue@3.5.26)':
+    dependencies:
       vue: 3.5.26
 
-  '@agenthub-cloud/ui@0.1.2(@agenthub-cloud/chat@0.1.0(vue@3.5.26))(vue@3.5.26)':
+  '@agenthub-cloud/ui@0.2.0(@agenthub-cloud/chat@0.2.1(vue@3.5.26))(three@0.185.1)(vue@3.5.26)':
     dependencies:
-      '@agenthub-cloud/chat': 0.1.0(vue@3.5.26)
+      3d-force-graph: 1.80.0
+      '@agenthub-cloud/chat': 0.2.1(vue@3.5.26)
       dompurify: 3.4.13
       marked: 18.0.9
+      three-spritetext: 1.10.0(three@0.185.1)
       vue: 3.5.26
+    transitivePeerDependencies:
+      - preact-render-to-string
+      - three
 
   '@antfu/utils@0.7.10': {}
 

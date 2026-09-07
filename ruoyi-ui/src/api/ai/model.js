@@ -1,5 +1,13 @@
 import request from '@/utils/request'
 
+// 对话输入框可选择的公开、启用聊天模型
+export function listModelOptions() {
+  return request({
+    url: '/ai/model/options',
+    method: 'get'
+  })
+}
+
 // 查询模型列表
 export function listModel(query) {
   return request({

@@ -2,7 +2,7 @@ package com.ruoyi.ai.runtime.event;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ruoyi.ai.contract.event.RunEventTypes;
+import com.agenthub.protocol.event.RunEventTypes;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

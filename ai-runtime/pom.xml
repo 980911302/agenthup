@@ -13,6 +13,10 @@
 
     <dependencies>
         <dependency>
+            <groupId>com.agenthub</groupId>
+            <artifactId>agenthub-protocol</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.ruoyi</groupId>
             <artifactId>ai-contract</artifactId>
         </dependency>
