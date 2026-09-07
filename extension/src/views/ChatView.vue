@@ -1,17 +1,19 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChatBody } from '@agenthub-cloud/ui'
-import { ChatWelcome } from '@agenthub-cloud/ui'
-import { MessageInput } from '@agenthub-cloud/ui'
-import { WorkspaceDrawer } from '@agenthub-cloud/ui'
-import { ProjectDialog } from '@agenthub-cloud/ui'
+import SessionSidebar from '../components/SessionSidebar.vue'
+import ChatBody from '../chat-ui/components/ChatBody.vue'
+import ChatWelcome from '../chat-ui/components/ChatWelcome.vue'
+import MessageInput from '../chat-ui/components/MessageInput.vue'
+import WorkspaceDrawer from '../components/WorkspaceDrawer.vue'
+import ProjectDialog from '../components/ProjectDialog.vue'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
-import { useTheme } from '@agenthub-cloud/ui'
+import { useThemeStore } from '../stores/theme'
 import { useChatRun } from '../composables/useChatRun'
+// UI 恢复到 9 月 4 日的本地视觉实现；对话状态与事件仍由 SDK 统一处理。
 import { buildTurns } from '@agenthub-cloud/chat'
-import { colorOf } from '@agenthub-cloud/ui'
+import { colorOf } from '../utils/ai-palette'
 import { listAllAgent } from '../api/agent'
 import { listModelOptions } from '../api/model'
 import {
@@ -21,15 +23,16 @@ import { createProject, deleteProject, getProject, listProject, updateProject } 
 import { uploadWorkspaceFile } from '../api/workspace'
 import { getContextUsage, rollbackLastTurn } from '../api/chat'
 import { genId } from '../utils/id'
-import { confirmDanger, toast } from '@agenthub-cloud/ui'
+import { confirmDanger, toast } from '../utils/confirm'
 import { declare as declareClientTools } from '../chat/clientTools'
 
 const router = useRouter()
 const auth = useAuthStore()
 const chat = useChatStore()
-const theme = useTheme()
+const theme = useThemeStore()
 
 const currentMainView = ref('chat')
+const sidebarCollapsed = ref(true)
 const conversationId = ref(genId())
 const sessionPersisted = ref(false)
 const sessions = ref([])
@@ -113,7 +116,7 @@ const assistantEmoji = computed(() => '✦')
 const agentColor = computed(() => colorOf(chat.agent?.agentCode || chat.agent?.name || ''))
 const currentAgent = computed(() => chat.agent)
 
-// SDK 传输层只会发这四个状态(chatRpcClient 的 emitState)。
+// chatRpc 只会发这四个状态(见 api/chatRpc.js 的 emitState)。
 // 这里原来比对的是 'connected' / 'online' —— 它俩从来不会出现,于是 open 和 closed
 // 一起落到兜底的「就绪」,连没连上显示得一模一样;加上这个 computed 从没渲染过,
 // 插件里根本没有任何办法看出实时连接是断的。
@@ -315,6 +318,7 @@ async function reloadTimeline() {
 }
 
 async function switchSession(sessionId, force = false) {
+  sidebarCollapsed.value = true
   if (!force && sessionId === conversationId.value && sessionPersisted.value) {
     currentMainView.value = 'chat'
     return
@@ -336,6 +340,7 @@ async function switchSession(sessionId, force = false) {
 }
 
 function newConversation(projectId = null) {
+  sidebarCollapsed.value = true
   currentMainView.value = 'chat'
   conversationId.value = genId()
   sessionPersisted.value = false
@@ -624,6 +629,10 @@ function onGlobalKeydown(e) {
     e.preventDefault()
     newConversation()
   }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+    e.preventDefault()
+    sidebarCollapsed.value = !sidebarCollapsed.value
+  }
 }
 
 onBeforeUnmount(() => {
@@ -634,17 +643,41 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="chat ext-chat">
+    <SessionSidebar
+      :sessions="sessions"
+      :current-session-id="conversationId"
+      :loading="sessionLoading"
+      :streaming="streaming"
+      :user="auth.user"
+      :collapsed="sidebarCollapsed"
+      :active-nav="currentMainView"
+      :projects="projects"
+      :project-sessions="projectSessions"
+      :expanded-project-ids="expandedProjectIds"
+      @new="newConversation()"
+      @switch="switchSession"
+      @delete="deleteSession"
+      @logout="doLogout"
+      @toggle-collapse="sidebarCollapsed = !sidebarCollapsed"
+      @create-project="openCreateProject"
+      @new-project-chat="newProjectChat"
+      @toggle-project="toggleProject"
+      @edit-project="openEditProject"
+      @delete-project="removeProject"
+    />
+
     <main class="chat__main">
       <div :key="currentMainView" class="chat__view app-page-enter">
       <!-- 聊天主视图 -->
       <template v-if="currentMainView === 'chat'">
         <header class="chat__conversation-header">
           <button
+            v-if="sidebarCollapsed"
             type="button"
             class="chat__sidebar-expand"
-            title="新对话 (⌘N)"
-            aria-label="新对话"
-            @click="newConversation()"
+            title="展开侧栏 (⌘B)"
+            aria-label="展开侧栏"
+            @click="workspaceOpen = false; sidebarCollapsed = false"
           >
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <rect x="3" y="3" width="18" height="18" rx="2.5" stroke="currentColor" stroke-width="1.7"/>
@@ -668,7 +701,7 @@ onBeforeUnmount(() => {
             :class="{ 'is-active': workspaceOpen }"
             title="会话工作区"
             aria-label="会话工作区"
-            @click="workspaceOpen = !workspaceOpen"
+            @click="sidebarCollapsed = true; workspaceOpen = !workspaceOpen"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
@@ -713,7 +746,6 @@ onBeforeUnmount(() => {
                 :current-agent="null"
                 :agent-color="agentColor"
                 :user="auth.user"
-                :show-agent-badge="true"
                 @use-prompt="usePrompt"
               >
                 <template #input>
@@ -728,7 +760,6 @@ onBeforeUnmount(() => {
                     :skill-ids="chat.skillIds"
                     :context-usage="contextUsage"
                     :show-meter="false"
-                    context-meter-detail-mode="summary"
                     :session-id="conversationId"
                     :connection-state="run.connectionState.value"
                     :kbs="chat.kbs"
@@ -760,7 +791,6 @@ onBeforeUnmount(() => {
           :skill-ids="chat.skillIds"
           :context-usage="contextUsage"
           :show-meter="true"
-          context-meter-detail-mode="summary"
           :session-id="conversationId"
           :connection-state="run.connectionState.value"
           :kbs="chat.kbs"
@@ -796,7 +826,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
-@use '../styles/ai-tokens.scss' as *;
+@use '../chat-ui/ai-tokens.scss' as *;
 
 .chat {
   height: 100%;
