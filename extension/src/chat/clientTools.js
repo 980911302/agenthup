@@ -5,7 +5,7 @@
 /* global __CLIENT_TOOLS_VERSION__ */
 import { createClientToolRegistry } from '@agenthub-cloud/chat'
 import { client } from '../lib/chatClient'
-import { toast } from '@agenthub-cloud/ui'
+import { toast } from '../utils/confirm'
 
 export const clientTools = createClientToolRegistry({
   rpc: client.rpc,

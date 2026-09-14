@@ -7,7 +7,7 @@ import { computed, onUnmounted } from 'vue'
 import { useChatRun as useSdkChatRun } from '@agenthub-cloud/chat/vue'
 import { client } from '../lib/chatClient'
 import { clientTools } from '../chat/clientTools'
-import { confirmDanger, toast } from '@agenthub-cloud/ui'
+import { confirmDanger, toast } from '../utils/confirm'
 
 export function useChatRun(options = {}) {
   const run = useSdkChatRun(client, {

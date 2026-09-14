@@ -1,12 +1,12 @@
 <script setup>
 import { onMounted } from 'vue'
 import { useAuthStore } from '../stores/auth'
-import { useTheme } from '@agenthub-cloud/ui'
-import { AppToast } from '@agenthub-cloud/ui'
-import { AppConfirm } from '@agenthub-cloud/ui'
+import { useThemeStore } from '../stores/theme'
+import AppToast from '../components/AppToast.vue'
+import AppConfirm from '../components/AppConfirm.vue'
 
 const auth = useAuthStore()
-const theme = useTheme()
+const theme = useThemeStore()
 
 onMounted(async () => {
   theme.initTheme()

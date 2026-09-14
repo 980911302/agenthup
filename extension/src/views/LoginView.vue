@@ -2,16 +2,16 @@
 import { onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getCodeImg } from '../api/auth'
-import { AuthHeroBackdrop } from '@agenthub-cloud/ui'
+import AuthHeroBackdrop from '../components/AuthHeroBackdrop.vue'
 import logoMark from '../assets/agenthub-logo-mark.svg'
 import { useAuthStore } from '../stores/auth'
-import { useTheme } from '@agenthub-cloud/ui'
-import { toast } from '@agenthub-cloud/ui'
+import { useThemeStore } from '../stores/theme'
+import { toast } from '../utils/confirm'
 
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
-const theme = useTheme()
+const theme = useThemeStore()
 
 const form = reactive({
   username: '',
@@ -336,11 +336,24 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   display: flex;
+  flex-direction: column;
   background-color: var(--bg);
   color: var(--text);
   overflow: hidden;
   user-select: none;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+
+:deep(.hero-backdrop),
+.hero-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  opacity: 0.42;
 }
 
 .auth-panel {
