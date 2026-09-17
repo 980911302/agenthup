@@ -25,9 +25,18 @@ mysql -u root -p ry-vue < 08_ai_config_dict.sql
 mysql -u root -p ry-vue < 10_ai_memory.sql
 mysql -u root -p ry-vue < 12_ai_memory_extract_progress.sql
 mysql -u root -p ry-vue < 13_ai_user_file.sql
+
+# 4. 菜单收尾与可选能力(顺序不能颠倒:14 → 15)
+mysql -u root -p ry-vue < 14_ai_menu_regroup.sql
+mysql -u root -p ry-vue < 15_ai_user_file_menu.sql
+mysql -u root -p ry-vue < 16_oauth_keycloak.sql
 ```
 
 > 编号跳过 09:那是 PostgreSQL 脚本(见下),不在 MySQL 这一串里。
+>
+> **14 必须在 15 之前**:15 把「个人文件」菜单挂在 `2110`「能力」下,而 `2110` 由 14 创建。
+> **14 必须在 07 之后**:14 按 `perms` 反查并改写 07 建出来的菜单的 `parent_id`。
+> 14/15 都只写 `sys_menu` / `sys_role_menu`,可重复执行。
 
 ### PostgreSQL(知识库)
 
@@ -54,6 +63,9 @@ psql -U postgres -d kb_db < 11_mem_pg.sql
 | `11_mem_pg.sql` | 记忆(PG) | mem_vector_{768,1024,1536,3072} |
 | `12_ai_memory_extract_progress.sql` | 记忆(MySQL) | ai_memory_extract_progress |
 | `13_ai_user_file.sql` | 个人文件 | ai_user_file |
+| `14_ai_menu_regroup.sql` | 菜单 | sys_menu(AI 中心分组:应用 2100 / 能力 2110 / 模型 2120 + 改写子菜单 parent_id) |
+| `15_ai_user_file_menu.sql` | 菜单 | sys_menu, sys_role_menu(个人文件菜单 2130-2132 与 `ai:userfile:*` 权限点) |
+| `16_oauth_keycloak.sql` | 认证(可选) | sys_user_oauth_account(启用 `OAUTH_LOGIN_ENABLED` 时必需) |
 
 ## 与旧脚本的对应关系
 
@@ -70,10 +82,19 @@ psql -U postgres -d kb_db < 11_mem_pg.sql
 | 07 | ai_chat_menu.sql, ai_skill_menu.sql, ai_tool_menu_v2.sql, ai_mcp_tool_menu.sql, ai_model_import_menu.sql, kb_menu.sql |
 | 08 | ai_chat_context.sql(sys_config), ai_job.sql(sys_config+sys_dict), kb_settings.sql |
 | 09 | kb_pg.sql, kb_acl_v2.sql, kb_index_policy_v1.sql, kb_chunk_v2.sql, kb_graph_index_previous.sql |
+| 14 | ai_menu_regroup.sql |
+| 15 | ai_user_file_menu.sql |
+| 16 | oauth_keycloak.sql |
 
 ## 注意事项
 
 1. **已有环境升级**:本脚本仅适用于全新初始化。已有环境请使用 `sql/` 根目录下的增量脚本。
-2. **菜单 ID 冲突**:07_ai_menu.sql 会先删除 menu_id 2030-2099 的旧菜单再插入,确保幂等。
+2. **菜单 ID 冲突**:07_ai_menu.sql 会先删除 menu_id 2030-2099 的旧菜单再插入,确保幂等;
+   它同时清空 2130-2149 号段(留给 15_ai_user_file_menu.sql),但不动 2100-2120(留给 14)。
 3. **pgvector**:09_kb_pg.sql 需要 PostgreSQL 14+ 且已安装 pgvector 扩展(`CREATE EXTENSION vector`)。
 4. **运维脚本**:数据清理类脚本(如 cleanup_orphan_stat.sql)不在本目录,仍使用 `sql/` 根目录下的原版。
+5. **保持本目录与根目录同步**:14/15/16 是因为"整脚本漏并"补齐的 —— 此前全新库缺少
+   AI 中心分组(2100/2110/2120)、`ai:userfile:*` 权限点、`sys_user_oauth_account` 表,
+   于是新库与升级库的结构并不一致(典型的"装完新库发现菜单少一截 / 开 OAuth 直接 500")。
+   新增 `sql/*.sql` 增量脚本时,请同步判断它属于"建新表/加新菜单"还是"给已有环境打补丁":
+   **前者必须并入本目录**,并更新上面的脚本清单与对应关系表。
