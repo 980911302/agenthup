@@ -25,14 +25,19 @@ import com.ruoyi.ai.contract.storage.ObjectStorage;
 import com.ruoyi.ai.contract.storage.ObjectWriteRequest;
 import com.ruoyi.ai.contract.storage.StoredObject;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.system.ai.session.SessionAccessGuard;
+import com.ruoyi.system.domain.AiChatSession;
 import com.ruoyi.system.domain.AiUserFile;
+import com.ruoyi.system.mapper.AiChatRunMapper;
 import com.ruoyi.system.mapper.AiChatSessionMapper;
 import com.ruoyi.system.mapper.AiProjectMapper;
 import com.ruoyi.system.mapper.AiUserFileMapper;
 import com.ruoyi.system.tool.AiToolProperties;
 import com.ruoyi.system.tool.WorkspaceScopeService;
 
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -64,7 +69,7 @@ class AiUserFileServiceTest
         properties.setMaxFileBytes(500);
         properties.setMaxFilesPerUser(3);
         service = new AiUserFileServiceImpl(mapper, properties, new AiToolProperties(),
-                new WorkspaceScopeService(), provider(storage));
+                new WorkspaceScopeService(), ownedSessionGuard(), provider(storage));
     }
 
     @Test
@@ -223,7 +228,7 @@ class AiUserFileServiceTest
     void storageUnavailable_uploadGivesFriendlyMessage()
     {
         AiUserFileServiceImpl noStorage = new AiUserFileServiceImpl(mapper, properties,
-                new AiToolProperties(), new WorkspaceScopeService(), provider(null));
+                new AiToolProperties(), new WorkspaceScopeService(), ownedSessionGuard(), provider(null));
 
         assertTrue(!noStorage.storageAvailable());
         ServiceException e = assertThrows(ServiceException.class,
@@ -301,19 +306,108 @@ class AiUserFileServiceTest
     }
 
     /**
+     * 回归:拿他人的 sessionId 调「保存到个人文件」必须被拒。
+     *
+     * <p>此前该入口只校验文件归属与配额，sessionId 直接交给工作区解析 ——
+     * 等于任何人可用他人会话 id 把别人工作区的产出拷进自己个人空间再下载。
+     */
+    @Test
+    void saveFromWorkspace_foreignSession_rejected(@TempDir Path tempDir) throws Exception
+    {
+        AiUserFileServiceImpl svc = serviceWithWorkspace(tempDir, USER + 1);
+        Path ws = tempDir.resolve("sess-1");
+        Files.createDirectories(ws);
+        Files.writeString(ws.resolve("report.md"), "别人的产出");
+
+        assertThrows(ServiceException.class,
+                () -> svc.saveFromWorkspace(USER, "zhang", "sess-1", "report.md", null));
+        assertTrue(storage.objects.isEmpty(), "越权读取不该产生任何对象");
+    }
+
+    /**
+     * 回归:拿他人的 sessionId 调「投递到会话工作区」必须被拒。
+     *
+     * <p>写方向比读方向更危险 —— 把自己的文件塞进他人工作区 uploads/ 后，
+     * 受害者 agent 下一轮就会把它当作上下文读进去，构成持久化提示注入。
+     */
+    @Test
+    void attachToSession_foreignSession_rejected(@TempDir Path tempDir) throws Exception
+    {
+        AiUserFileServiceImpl svc = serviceWithWorkspace(tempDir, USER + 1);
+        AiUserFile row = svc.upload(USER, "zhang", file("a.txt", "x"));
+
+        assertThrows(ServiceException.class,
+                () -> svc.attachToSession(USER, row.getFileId(), "sess-1", null));
+        assertTrue(!Files.exists(tempDir.resolve("sess-1").resolve("uploads")),
+                "越权写入不该在他人工作区建出 uploads/");
+    }
+
+    /** 项目分支同理:projectId 是自增 bigint、工作区键就是 project-{id}，可枚举。 */
+    @Test
+    void saveFromWorkspace_foreignProject_rejected(@TempDir Path tempDir) throws Exception
+    {
+        AiToolProperties props = new AiToolProperties();
+        props.setWorkspaceRoot(tempDir.toString());
+        props.setWorkspacePerSession(true);
+        AiProjectMapper projectMapper = mock(AiProjectMapper.class);
+        com.ruoyi.system.domain.AiProject project = new com.ruoyi.system.domain.AiProject();
+        project.setProjectId(7L);
+        project.setUserId(USER + 1);
+        when(projectMapper.selectAiProjectById(7L)).thenReturn(project);
+        AiUserFileServiceImpl svc = new AiUserFileServiceImpl(mapper, properties, props,
+                new WorkspaceScopeService(sessionMapper(USER), projectMapper),
+                ownedSessionGuard(), provider(storage));
+
+        Path ws = tempDir.resolve("project-7");
+        Files.createDirectories(ws);
+        Files.writeString(ws.resolve("secret.md"), "他人项目产出");
+
+        ServiceException e = assertThrows(ServiceException.class,
+                () -> svc.saveFromWorkspace(USER, "zhang", "sess-1", "secret.md", 7L));
+        assertTrue(e.getMessage().contains("项目不存在"), e.getMessage());
+        assertTrue(storage.objects.isEmpty(), "越权读取不该产生任何对象");
+    }
+
+    private AiUserFileServiceImpl serviceWithWorkspace(Path root)
+    {
+        return serviceWithWorkspace(root, USER);
+    }
+
+    /**
      * 把工作区根指到临时目录，避免测试碰到真实的 ./agent-java/ai/workspace。
      *
      * <p>WorkspaceScopeService 必须给 mapper：它的无参构造会把 sessionMapper 留成 null，
      * 而 resolveWorkspaceKey 直接用它，一调就 NPE。mock 默认返回 null 正好走「普通会话」分支。
+     *
+     * <p>{@code owner} 是会话的属主。传一个不等于当前用户的值，即可复现「拿他人 sessionId
+     * 读写别人工作区」的越权场景。
      */
-    private AiUserFileServiceImpl serviceWithWorkspace(Path root)
+    private AiUserFileServiceImpl serviceWithWorkspace(Path root, Long owner)
     {
         AiToolProperties props = new AiToolProperties();
         props.setWorkspaceRoot(root.toString());
         props.setWorkspacePerSession(true);
-        AiChatSessionMapper sessionMapper = mock(AiChatSessionMapper.class);
         return new AiUserFileServiceImpl(mapper, properties, props,
-                new WorkspaceScopeService(sessionMapper, mock(AiProjectMapper.class)), provider(storage));
+                new WorkspaceScopeService(sessionMapper(owner), mock(AiProjectMapper.class)),
+                new SessionAccessGuard(sessionMapper(owner), mock(AiChatRunMapper.class)),
+                provider(storage));
+    }
+
+    /** 会话归属校验桩：selectAiChatSessionById 返回归属 USER 的会话。 */
+    private SessionAccessGuard ownedSessionGuard()
+    {
+        return new SessionAccessGuard(sessionMapper(USER), mock(AiChatRunMapper.class));
+    }
+
+    /** 返回一个 sessionId 命中、属主为 {@code owner} 的会话 mapper 桩。 */
+    private static AiChatSessionMapper sessionMapper(Long owner)
+    {
+        AiChatSessionMapper sessionMapper = mock(AiChatSessionMapper.class);
+        AiChatSession session = new AiChatSession();
+        session.setSessionId("sess-1");
+        session.setUserId(owner);
+        when(sessionMapper.selectAiChatSessionById(anyString())).thenReturn(session);
+        return sessionMapper;
     }
 
     @Test

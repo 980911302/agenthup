@@ -28,6 +28,7 @@ import com.ruoyi.ai.contract.storage.ObjectReadHandle;
 import com.ruoyi.ai.contract.storage.ObjectStorage;
 import com.ruoyi.ai.contract.storage.StoredObject;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.system.ai.session.SessionAccessGuard;
 import com.ruoyi.system.domain.AiUserFile;
 import com.ruoyi.system.mapper.AiUserFileMapper;
 import com.ruoyi.system.tool.AiToolProperties;
@@ -56,6 +57,11 @@ public class AiUserFileServiceImpl implements IAiUserFileService
     private final AiToolProperties toolProperties;
     private final WorkspaceScopeService workspaceScopeService;
     /**
+     * 会话工作区解析必须携带请求者身份:projectId 是自增 bigint、工作区键就是 project-{id},
+     * 可枚举;sessionId 虽为强随机 id,也不能拿「猜不到」当授权。两条路径都要过归属校验。
+     */
+    private final SessionAccessGuard sessionAccessGuard;
+    /**
      * 用 ObjectProvider 而不是直接注入:没配对象存储的开发机与 CI 里这个 bean 不存在,
      * 硬注入会让整个应用起不来,而个人文件只是众多模块之一。
      */
@@ -65,12 +71,14 @@ public class AiUserFileServiceImpl implements IAiUserFileService
                                  AiUserFileProperties properties,
                                  AiToolProperties toolProperties,
                                  WorkspaceScopeService workspaceScopeService,
+                                 SessionAccessGuard sessionAccessGuard,
                                  ObjectProvider<ObjectStorage> storageProvider)
     {
         this.userFileMapper = userFileMapper;
         this.properties = properties;
         this.toolProperties = toolProperties;
         this.workspaceScopeService = workspaceScopeService;
+        this.sessionAccessGuard = sessionAccessGuard;
         this.storageProvider = storageProvider;
     }
 
@@ -129,9 +137,7 @@ public class AiUserFileServiceImpl implements IAiUserFileService
         try
         {
             // createIfMissing=false:只读取，不能因为「保存一下」就给空会话建出工作区
-            Path root = projectId != null
-                    ? workspaceScopeService.resolveProjectRoot(toolProperties, projectId, false)
-                    : workspaceScopeService.resolveRoot(toolProperties, sessionId, false);
+            Path root = requireOwnedWorkspaceRoot(userId, sessionId, projectId, false);
             // 防穿越：path 由前端传入，必须落在沙箱根内
             Path target = WorkspaceSandbox.resolveSafe(root, path);
             if (!Files.isRegularFile(target))
@@ -300,9 +306,7 @@ public class AiUserFileServiceImpl implements IAiUserFileService
         }
         try
         {
-            Path root = projectId != null
-                    ? workspaceScopeService.resolveProjectRoot(toolProperties, projectId, true)
-                    : workspaceScopeService.resolveRoot(toolProperties, sessionId, true);
+            Path root = requireOwnedWorkspaceRoot(userId, sessionId, projectId, true);
             Path uploadDir = root.resolve(UPLOAD_DIR);
             Files.createDirectories(uploadDir);
             Path target = uniqueTarget(uploadDir, row.getFileName());
@@ -328,6 +332,35 @@ public class AiUserFileServiceImpl implements IAiUserFileService
     }
 
     /* ---------------- 内部工具 ---------------- */
+
+    /**
+     * 解析目标工作区根目录，并完成归属校验。
+     *
+     * <p>{@code projectId} 与 {@code sessionId} 都来自客户端，必须分别校验归属：
+     * <ul>
+     *   <li>projectId 分支 —— 项目工作区键是 {@code project-{id}}，id 自增可枚举，
+     *       必须走 {@link WorkspaceScopeService#requireProjectWorkspaceKey}；</li>
+     *   <li>sessionId 分支 —— 普通会话的工作区键就是 sessionId 本身，
+     *       强随机 id 只是降低了可猜性，不等于授权，统一走 SessionAccessGuard。</li>
+     * </ul>
+     *
+     * <p>此前两个入口直接把客户端传来的 projectId/sessionId 交给解析器，
+     * 等于任何人可用他人 projectId 把别人项目工作区的文件拷进自己个人空间，
+     * 或把自己的文件塞进他人工作区 uploads/（可对受害者 agent 造成持久化提示注入）。
+     */
+    private Path requireOwnedWorkspaceRoot(Long userId, String sessionId, Long projectId,
+                                           boolean createIfMissing) throws IOException
+    {
+        if (projectId != null)
+        {
+            // 归属校验内建：项目不存在或不属于该用户一律拒绝
+            workspaceScopeService.requireProjectWorkspaceKey(projectId, userId);
+            return workspaceScopeService.resolveProjectRoot(toolProperties, projectId, createIfMissing);
+        }
+        // 会话必须存在且属于当前用户；会话是个人数据，管理员也不放行
+        sessionAccessGuard.requireOwned(sessionId, userId, false);
+        return workspaceScopeService.resolveRoot(toolProperties, sessionId, createIfMissing);
+    }
 
     private ObjectStorage requireStorage()
     {

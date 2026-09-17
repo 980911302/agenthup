@@ -42,6 +42,18 @@ public class AiToolProperties
     private long shellTimeoutMs = 30_000L;
 
     /**
+     * Shell 子进程允许继承的环境变量名（逗号分隔，大小写不敏感）。
+     *
+     * <p><b>默认必须是最小集</b>：{@link ProcessBuilder} 默认完整继承 JVM 环境，而本平台的
+     * MySQL/Redis 口令、{@code RUOYI_ENCRYPT_KEY}（解密 {@code ai_channel} 里模型 apiKey 的
+     * AES 主密钥）、对象存储密钥全部以环境变量注入 —— 模型只要执行一次 {@code env}
+     * 就能拿到全平台凭据，并可能随模型请求外发。
+     *
+     * <p>确需给工具放行额外变量时，请显式追加到本配置，而不是放开整个环境。
+     */
+    private String shellEnvAllowlist = "PATH,LANG,LC_ALL,LC_CTYPE,TERM,HOME,TMPDIR,TZ";
+
+    /**
      * MCP 单次请求超时毫秒。
      * <p>SDK 默认只有 20s，工具真在干活(爬网页、跑查询)时很容易踩线，这里放宽到 60s。
      */
@@ -144,6 +156,16 @@ public class AiToolProperties
     public void setShellTimeoutMs(long shellTimeoutMs)
     {
         this.shellTimeoutMs = shellTimeoutMs;
+    }
+
+    public String getShellEnvAllowlist()
+    {
+        return shellEnvAllowlist;
+    }
+
+    public void setShellEnvAllowlist(String shellEnvAllowlist)
+    {
+        this.shellEnvAllowlist = shellEnvAllowlist;
     }
 
     public long getMcpRequestTimeoutMs()

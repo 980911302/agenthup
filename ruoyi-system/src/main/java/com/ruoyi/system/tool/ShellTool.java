@@ -8,8 +8,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -171,6 +175,7 @@ public class ShellTool implements ToolOutcomeAware, UiArtifactAware
             pb.directory(workDir.toFile());
             pb.redirectErrorStream(true);
             pb.redirectInput(ProcessBuilder.Redirect.from(NULL_DEVICE));
+            applySanitizedEnvironment(pb);
             Process process = pb.start();
 
             // StringBuffer 而非 StringBuilder:pump 线程写、主线程读,超时路径下
@@ -206,6 +211,61 @@ public class ShellTool implements ToolOutcomeAware, UiArtifactAware
             log.warn("bash failed: {}", e.getMessage());
             return finishCall(false, "执行失败: " + e.getMessage());
         }
+    }
+
+    /**
+     * 只把白名单内的环境变量交给子进程。
+     *
+     * <p>{@link ProcessBuilder} 默认完整继承 JVM 环境，而本平台的 MySQL/Redis 口令、
+     * {@code RUOYI_ENCRYPT_KEY}（解密 ai_channel 模型 apiKey 的 AES 主密钥）、对象存储密钥
+     * 全部以环境变量注入。原样继承的结果是：模型执行一句 {@code env} 就能拿到全平台凭据，
+     * 而这些内容还会随模型请求发往上游。
+     *
+     * <p>放行清单见 {@code ruoyi.ai.tool.shell-env-allowlist}；需要更多变量时显式追加，
+     * 不要为了图省事改成「继承全部」。
+     *
+     * <p>包级可见而非 private：单测需要注入一个可控的 ProcessBuilder 来验证过滤逻辑
+     * （父进程环境无法在测试内构造）。
+     */
+    void applySanitizedEnvironment(ProcessBuilder pb)
+    {
+        Set<String> allowed = parseAllowlist(aiToolProperties.getShellEnvAllowlist());
+        Map<String, String> target = pb.environment();
+        // 先快照再清空：pb.environment() 返回的是活视图，边遍历边清会抛 ConcurrentModificationException
+        Map<String, String> inherited = new HashMap<>(target);
+        target.clear();
+        for (Map.Entry<String, String> entry : inherited.entrySet())
+        {
+            String name = entry.getKey();
+            if (name != null && allowed.contains(name.toUpperCase(Locale.ROOT)))
+            {
+                target.put(name, entry.getValue());
+            }
+        }
+        // PATH 缺失会让 bash 找不到任何外部命令(PATH 本身就是最常用的环境变量),
+        // 即使运维把 allowlist 配空了也保留它，否则这个工具会静默变成废工具。
+        if (!target.containsKey("PATH") && inherited.get("PATH") != null)
+        {
+            target.put("PATH", inherited.get("PATH"));
+        }
+    }
+
+    private static Set<String> parseAllowlist(String raw)
+    {
+        if (StringUtils.isEmpty(raw))
+        {
+            return Set.of();
+        }
+        Set<String> names = new HashSet<>();
+        for (String part : raw.split(","))
+        {
+            String name = part.trim();
+            if (!name.isEmpty())
+            {
+                names.add(name.toUpperCase(Locale.ROOT));
+            }
+        }
+        return names;
     }
 
     /** 把合并后的 stdout/stderr 抽干到 sink。进程被强杀时管道会断,那里的 IO 异常是预期的。 */

@@ -142,10 +142,13 @@ ai:
       max-session-rounds: 200
       max-session-tool-calls: 500
       max-session-total-chars: 2000000
-      # 危险操作人工确认总开关。false=不再弹确认框,危险工具直接执行。
+      # 危险操作人工确认总开关。默认开启 —— 关掉后 bash 这类危险工具会直接执行,
+      # 只剩 ShellTool 里那份可被引号/变量/换行绕过的正则黑名单,不构成安全边界。
       # 关掉的是「执行前拦一道」,不是审计 —— 工具调用照常记 ai_chat_message 与时间线。
-      # 逐个工具的开关仍是 ai_tool.require_confirm,此处为全局前置条件。
-      confirm-enabled: false
+      # 逐个工具的开关仍是 ai_tool.require_confirm,此处为全局前置条件;
+      # 在库表与内置兜底都要求确认时,这里置 false 会把两条来源一起短路。
+      # 仅在无人值守的自动化部署中确有需要时才置 false,并清楚这是安全降级而非加固。
+      confirm-enabled: true
       # 危险工具(bash)等人确认的超时秒数,超时视为拒绝
       confirm-timeout-seconds: 120
       channel:

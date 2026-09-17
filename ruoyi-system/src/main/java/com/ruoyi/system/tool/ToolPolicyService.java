@@ -2,6 +2,9 @@ package com.ruoyi.system.tool;
 
 import com.ruoyi.system.domain.AiTool;
 import com.ruoyi.system.mapper.AiToolMapper;
+import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -20,6 +23,8 @@ import java.util.concurrent.atomic.AtomicReference;
 @Service
 public class ToolPolicyService
 {
+    private static final Logger log = LoggerFactory.getLogger(ToolPolicyService.class);
+
     private static final long TTL_MS = 30_000L;
 
     /**
@@ -40,6 +45,22 @@ public class ToolPolicyService
     private final AtomicReference<Map<String, Boolean>> confirmCache =
             new AtomicReference<>(Collections.emptyMap());
     private final AtomicLong loadedAt = new AtomicLong(0);
+
+    /**
+     * 确认总开关被关掉时留下启动告警。
+     *
+     * <p>关掉它是运维的合法选择(无人值守部署里弹框只会超时拒绝),但绝不能静默生效 ——
+     * 关掉之后 bash 直接执行,只剩 ShellTool 那份可被绕过的正则黑名单。
+     */
+    @PostConstruct
+    void warnIfConfirmDisabled()
+    {
+        if (!confirmEnabled)
+        {
+            log.warn("危险操作人工确认已被关闭(ai.chat.tool.confirm-enabled=false):"
+                    + " bash 等危险工具将直接执行,仅剩 ShellTool 的可绕过正则黑名单,不构成安全边界");
+        }
+    }
 
     /** toolCode → max_calls_per_run(仅含配置了正数的工具)。 */
     public Map<String, Integer> maxCallsPerRun()

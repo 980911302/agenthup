@@ -14,6 +14,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -138,6 +139,52 @@ class ShellToolOutcomeTest
         props.setShellEnabled(true);
         props.setShellTimeoutMs(10_000L);
         return new ShellTool(props);
+    }
+
+    /**
+     * 回归:bash 子进程不得继承平台密钥所在的环境变量。
+     *
+     * <p>本平台的 MySQL/Redis 口令与 {@code RUOYI_ENCRYPT_KEY}(解密 ai_channel 模型 apiKey
+     * 的 AES 主密钥)全部以环境变量注入。ProcessBuilder 默认完整继承父进程环境,
+     * 模型只要执行一句 {@code env} 就能拿到全平台凭据 —— 必须按白名单过滤。
+     */
+    @Test
+    void sanitizedEnvironment_dropsNonAllowlistedVars(@TempDir Path tempDir)
+    {
+        AiToolProperties props = new AiToolProperties();
+        props.setCwd(tempDir.toAbsolutePath().toString());
+        props.setShellEnvAllowlist("PATH,APP_LANG");
+
+        ProcessBuilder pb = new ProcessBuilder("true");
+        pb.environment().put("APP_LANG", "zh_CN");
+        pb.environment().put("RUOYI_ENCRYPT_KEY", "master-key");
+        pb.environment().put("MYSQL_PASSWORD", "db-pass");
+        pb.environment().put("REDIS_PASSWORD", "redis-pass");
+        pb.environment().put("AI_STORAGE_SECRET_KEY", "s3-secret");
+
+        new ShellTool(props).applySanitizedEnvironment(pb);
+
+        assertEquals("zh_CN", pb.environment().get("APP_LANG"), "白名单内的变量必须保留");
+        assertNull(pb.environment().get("RUOYI_ENCRYPT_KEY"), "主密钥不得进入子进程");
+        assertNull(pb.environment().get("MYSQL_PASSWORD"), "数据库口令不得进入子进程");
+        assertNull(pb.environment().get("REDIS_PASSWORD"), "Redis 口令不得进入子进程");
+        assertNull(pb.environment().get("AI_STORAGE_SECRET_KEY"), "对象存储密钥不得进入子进程");
+    }
+
+    /** PATH 缺失会让 bash 找不到任何外部命令;即使运维把白名单配空也必须保留。 */
+    @Test
+    void sanitizedEnvironment_alwaysKeepsPath(@TempDir Path tempDir)
+    {
+        AiToolProperties props = new AiToolProperties();
+        props.setCwd(tempDir.toAbsolutePath().toString());
+        props.setShellEnvAllowlist("");
+
+        ProcessBuilder pb = new ProcessBuilder("true");
+        pb.environment().put("PATH", "/usr/bin:/bin");
+
+        new ShellTool(props).applySanitizedEnvironment(pb);
+
+        assertEquals("/usr/bin:/bin", pb.environment().get("PATH"));
     }
 
     private record Recorded(String modelResult, CapturingRecorder recorder, List<String> events)
