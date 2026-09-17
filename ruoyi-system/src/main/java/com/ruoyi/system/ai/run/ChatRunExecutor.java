@@ -52,6 +52,14 @@ public class ChatRunExecutor
 {
     private static final Logger log = LoggerFactory.getLogger(ChatRunExecutor.class);
 
+    /**
+     * stale 收敛时写库与发事件共用的文案。
+     *
+     * <p>必须与 {@code AiChatRunMapper.xml} 里 {@code markStaleInterrupted} 的 error_message
+     * 保持一致:库由那条批量 SQL 写,事件由本类发,两处不一致会让排障时对不上。
+     */
+    static final String STALE_MESSAGE = "执行节点心跳超时，可重新发起";
+
     private final ThreadPoolTaskExecutor taskExecutor;
     private final ScheduledExecutorService scheduler;
     private final long staleTimeoutMs;
@@ -70,6 +78,14 @@ public class ChatRunExecutor
     private final ChannelToolBroker channelToolBroker;
 
     private final ConcurrentHashMap<String, ActiveRun> activeRuns = new ConcurrentHashMap<>();
+    /**
+     * 已交给本实例线程池、但还没被 worker 取到的 run。
+     *
+     * <p>这些 run 在库里是 QUEUED 且 worker_id 为 null,没有 ActiveRun,因此不在
+     * {@link #activeRuns} 里 —— 心跳循环必须单独照顾它们,否则排队超过 stale-timeout
+     * 就会被 stale 扫描按 create_time 判死(见 {@code touchPendingHeartbeat})。
+     */
+    private final java.util.Set<String> pendingRuns = ConcurrentHashMap.newKeySet();
     /** 本实例尚未持有 ActiveRun 时记下的暂停请求(QUEUED / 跨实例广播窗口)。 */
     private final ConcurrentHashMap<String, Boolean> pauseRequested = new ConcurrentHashMap<>();
     private ScheduledFuture<?> heartbeatTask;
@@ -167,15 +183,37 @@ public class ChatRunExecutor
     /** 把已提交的运行放入独立工作池。 */
     public void start(ChatRunCommand command)
     {
+        // 先登记再入队:worker 取到任务之前没有 ActiveRun 可心跳,而 stale 扫描会把
+        // 「QUEUED 且 coalesce(heartbeat_time, create_time) 超时」的行直接判为 worker 死亡。
+        // 不在这里登记续期,排队时长一旦超过 stale-timeout 就会被误杀。
+        pendingRuns.add(command.runId());
+        touchPendingHeartbeatQuietly(command.runId());
         try
         {
             taskExecutor.execute(() -> execute(command));
         }
         catch (RuntimeException e)
         {
+            pendingRuns.remove(command.runId());
             log.error("对话运行队列已满: runId={}", command.runId(), e);
             terminalize(command.runId(), command.sessionId(), ChatRunStatus.FAILED,
                     "QUEUE_REJECTED", "当前对话任务过多，请稍后重试", null, null, LegacyEventTypes.ERROR);
+        }
+    }
+
+    /**
+     * 给排队中的 run 续期心跳。失败只记日志 —— 一次续期失败不该让整个心跳轮次失败,
+     * 更不该让这个 run 因为别人写库出错而被 stale 扫描误杀。
+     */
+    private void touchPendingHeartbeatQuietly(String runId)
+    {
+        try
+        {
+            runMapper.touchPendingHeartbeat(runId, new java.util.Date());
+        }
+        catch (Throwable e)
+        {
+            log.warn("排队对话运行续期心跳失败: runId={}", runId, e);
         }
     }
 
@@ -210,6 +248,11 @@ public class ChatRunExecutor
                 log.error("对话运行终态写入失败，将等待心跳超时恢复: runId={}",
                         command.runId(), terminalError);
             }
+        }
+        finally
+        {
+            // 无论正常结束、抛异常还是被 stale 扫描提前终结,都不该继续为它续期心跳
+            pendingRuns.remove(command.runId());
         }
     }
 
@@ -572,18 +615,7 @@ public class ChatRunExecutor
                     requestMessageId, responseMessageId, new java.util.Date());
             if (changed > 0)
             {
-                JSONObject event = new JSONObject();
-                event.put("type", eventType);
-                event.put("status", status);
-                if (errorCode != null)
-                {
-                    event.put("code", errorCode);
-                }
-                if (message != null)
-                {
-                    event.put("message", message);
-                }
-                eventBroker.publish(runId, sessionId, event.toJSONString());
+                publishTerminal(runId, sessionId, status, errorCode, message, eventType);
             }
         }
         catch (RuntimeException e)
@@ -591,6 +623,29 @@ public class ChatRunExecutor
             log.error("写入对话运行终态失败，将由心跳恢复机制继续收敛: runId={}, status={}",
                     runId, status, e);
         }
+    }
+
+    /**
+     * 只发终态事件,不动库。
+     *
+     * <p>给「状态已经被批量 SQL 收敛过」的路径用 —— 那种情况下再走 {@link #terminalize}
+     * 里的 completeRun 会因状态已是终态而返回 0,事件就永远发不出去,客户端会一直以为还在跑。
+     */
+    private void publishTerminal(String runId, String sessionId, String status,
+                                 String errorCode, String message, String eventType)
+    {
+        JSONObject event = new JSONObject();
+        event.put("type", eventType);
+        event.put("status", status);
+        if (errorCode != null)
+        {
+            event.put("code", errorCode);
+        }
+        if (message != null)
+        {
+            event.put("message", message);
+        }
+        eventBroker.publish(runId, sessionId, event.toJSONString());
     }
 
     private void cancelChannelTools(String sessionId)
@@ -659,9 +714,16 @@ public class ChatRunExecutor
     private void heartbeatSafely()
     {
         enforceMaxDurationSafely();
-        try
+        // 排队中的 run 没有 ActiveRun,但同样要续期 —— 否则排队超过 stale-timeout 就被误杀
+        for (String pendingRunId : pendingRuns)
         {
-            for (ActiveRun active : activeRuns.values())
+            touchPendingHeartbeatQuietly(pendingRunId);
+        }
+        for (ActiveRun active : activeRuns.values())
+        {
+            // 逐个 run 独立 try/catch:原先整个 for 共用一个 try,任一 run 写库失败会让
+            // 本轮其余所有 run 集体失去心跳,把它们一起推向 stale 误杀。
+            try
             {
                 runMapper.updateHeartbeat(active.runId, instance.id(), new java.util.Date());
                 AiChatRun run = runMapper.selectAiChatRunById(active.runId);
@@ -670,10 +732,10 @@ public class ChatRunExecutor
                     cancelLocal(active.runId);
                 }
             }
-        }
-        catch (Throwable e)
-        {
-            log.warn("更新对话运行心跳失败", e);
+            catch (Throwable e)
+            {
+                log.warn("更新对话运行心跳失败: runId={}", active.runId, e);
+            }
         }
     }
 
@@ -736,7 +798,17 @@ public class ChatRunExecutor
         {
             // staleBefore 用应用时钟算:无心跳的 run,create_time 也是应用写的,基准才对得上
             java.util.Date staleBefore = new java.util.Date(System.currentTimeMillis() - staleTimeoutMs);
-            for (AiChatRun run : runMapper.selectStaleActive(staleBefore))
+            List<AiChatRun> stale = runMapper.selectStaleActive(staleBefore);
+            if (stale.isEmpty())
+            {
+                return;
+            }
+            // 先一条 UPDATE 把状态收敛掉,再逐行做内存清理与事件通知。
+            // 原先是逐行 terminalize → completeRun,等于 N 次数据库往返;而这段跑在同时
+            // 负责「Run 总时长兜底」的心跳线程上,worker 大面积崩溃时会串行阻塞心跳。
+            // 库里的状态已由这条 SQL 写好,后面只补事件,不能再走 terminalize。
+            runMapper.markStaleInterrupted(staleBefore, new java.util.Date());
+            for (AiChatRun run : stale)
             {
                 ActiveRun local = activeRuns.get(run.getRunId());
                 if (local != null)
@@ -750,9 +822,8 @@ public class ChatRunExecutor
                 // stale 时 worker 往往已卡死,无法依赖 executeInternal finally,必须显式释放
                 cancelChannelTools(run.getSessionId());
                 budgetRegistry.close(run.getSessionId());
-                terminalize(run.getRunId(), run.getSessionId(), ChatRunStatus.INTERRUPTED,
-                        "WORKER_STALE", "执行节点心跳超时，可重新发起", run.getRequestMessageId(),
-                        run.getResponseMessageId(), LegacyEventTypes.INTERRUPTED);
+                publishTerminal(run.getRunId(), run.getSessionId(), ChatRunStatus.INTERRUPTED,
+                        "WORKER_STALE", STALE_MESSAGE, LegacyEventTypes.INTERRUPTED);
                 if (local != null)
                 {
                     local.signalTerminal();

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -110,5 +111,38 @@ class ChatRunEventBrokerTest
 
         assertEquals(6L, out.getSeq(), "降级序号 = DB 高水位 + 1");
         verify(publisher).publishEvent(any(ChatRunEventEnvelope.class));
+    }
+
+    /**
+     * 回归:Redis 故障期间本机降级序号走得更远,恢复后绝不能复用已发过的号。
+     *
+     * <p>旧实现取 {@code max(本地高水位, INCR 结果)}:本地降级已发过 6、7,Redis 恢复后
+     * INCR 落回故障前水位返回 6,取 max 得到 7 —— 第 3 条事件拿到和第 2 条相同的 seq。
+     * 前端回放按 {@code seq > afterSeq} 过滤,同号事件必然永久丢一条。
+     */
+    @Test
+    void publish_afterRedisRecovers_neverReusesDegradedSequence()
+    {
+        when(valueOps.increment("ai:chat:run:r4:seq"))
+                .thenThrow(new RuntimeException("redis down"));
+        when(redis.executePipelined(any(SessionCallback.class)))
+                .thenThrow(new RuntimeException("redis down"));
+        AiChatRun persisted = new AiChatRun();
+        persisted.setLastEventSeq(5L);
+        when(runMapper.selectAiChatRunById("r4")).thenReturn(persisted);
+        when(projection.project(any())).thenReturn(false);
+
+        assertEquals(6L, broker.publish("r4", "s1", "{\"type\":\"text\",\"text\":\"a\"}").getSeq());
+        assertEquals(7L, broker.publish("r4", "s1", "{\"type\":\"text\",\"text\":\"b\"}").getSeq());
+
+        // Redis 恢复:INCR 返回 6,而这个号在降级期间已经被用掉了。
+        // 必须用 doReturn:when(mock.method()) 会真实调用该方法,而它此刻被 stub 成抛异常。
+        doReturn(6L).when(valueOps).increment("ai:chat:run:r4:seq");
+
+        long seq = broker.publish("r4", "s1", "{\"type\":\"text\",\"text\":\"c\"}").getSeq();
+
+        assertTrue(seq > 7L, "恢复后必须严格大于本机已发布的最大序号, got=" + seq);
+        // 还要把 Redis 追到新水位,否则下一次 INCR 仍会落在已用过的号上
+        verify(valueOps).set("ai:chat:run:r4:seq", String.valueOf(seq), Duration.ofHours(24));
     }
 }

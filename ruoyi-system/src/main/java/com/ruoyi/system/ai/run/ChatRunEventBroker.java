@@ -148,15 +148,17 @@ public class ChatRunEventBroker
 
     private long nextSequence(String runId)
     {
+        AtomicLong localHighWater = fallbackSequences.computeIfAbsent(runId,
+                key -> new AtomicLong(loadPersistedSequence(key)));
         try
         {
             Long seq = redisTemplate.opsForValue().increment(sequenceKey(runId));
             if (seq != null)
             {
-                long effective = fallbackSequences.computeIfAbsent(runId, key -> new AtomicLong())
-                        .accumulateAndGet(seq, Math::max);
-                // Redis 短暂故障期间本机降级序号可能走得更远；恢复后把 Redis 追到同一高水位。
-                if (effective > seq)
+                long effective = allocateAbove(localHighWater, seq);
+                // Redis 短暂故障期间本机降级序号可能走得更远;恢复后必须把 Redis 追到同一
+                // 高水位,否则下一次 INCR 仍会落在已经用过的号上。
+                if (effective != seq)
                 {
                     redisTemplate.opsForValue().set(sequenceKey(runId), String.valueOf(effective), RETENTION);
                 }
@@ -167,8 +169,34 @@ public class ChatRunEventBroker
         {
             log.warn("Redis 事件序号生成失败，降级为本实例序号: runId={}", runId, e);
         }
-        return fallbackSequences.computeIfAbsent(runId, key -> new AtomicLong(loadPersistedSequence(key)))
-                .incrementAndGet();
+        return localHighWater.incrementAndGet();
+    }
+
+    /**
+     * 取一个<b>严格大于</b>「本实例已发布过的最大序号」的值。
+     *
+     * <p>不能简单地对 Redis 的 INCR 结果取 {@code max(本地高水位, seq)}:降级期间本机可能
+     * 已经发到更远的号(例如降级发过 6、7),恢复后 INCR 落回故障前的水位返回 6,
+     * 取 max 会把已用过的 7 再发一次 —— 两个事件同 seq,而前端回放按
+     * {@code seq > afterSeq} 过滤,同号事件必然永久丢掉一条,投影里
+     * {@code greatest(last_event_seq)} 也会把它掩盖掉。
+     */
+    private static long allocateAbove(AtomicLong highWater, long candidate)
+    {
+        while (true)
+        {
+            long prev = highWater.get();
+            long next = Math.max(prev, candidate);
+            if (next <= prev)
+            {
+                // candidate 落在已用区间内:必须越过本地高水位再取一个,保证严格递增
+                next = prev + 1;
+            }
+            if (highWater.compareAndSet(prev, next))
+            {
+                return next;
+            }
+        }
     }
 
     /**

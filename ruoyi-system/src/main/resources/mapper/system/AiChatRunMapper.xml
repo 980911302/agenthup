@@ -103,6 +103,17 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
            and status in ('QUEUED', 'RUNNING', 'FINALIZING')
     </update>
 
+    <!--
+      排队期续期:此时 worker_id 还是 null,不能用 updateHeartbeat。
+      只命中 QUEUED —— 一旦 markRunning 认领成功,后续由 updateHeartbeat 接管,
+      两条路径不会互相覆盖。
+    -->
+    <update id="touchPendingHeartbeat">
+        update ai_chat_run
+           set heartbeat_time = #{now}, update_time = #{now}
+         where run_id = #{runId} and status = 'QUEUED'
+    </update>
+
     <update id="requestCancel">
         update ai_chat_run
            set cancel_requested = '1', update_time = current_timestamp
@@ -157,7 +168,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <update id="markStaleInterrupted">
         update ai_chat_run
            set status = 'INTERRUPTED', active_key = null, error_code = 'WORKER_STALE',
-               error_message = '执行节点心跳超时', finished_time = #{now}, update_time = #{now}
+               error_message = '执行节点心跳超时，可重新发起', finished_time = #{now}, update_time = #{now}
          where status in ('QUEUED', 'RUNNING', 'FINALIZING')
            and coalesce(heartbeat_time, create_time) &lt; #{staleBefore}
     </update>
