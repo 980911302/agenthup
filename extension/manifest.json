@@ -51,6 +51,17 @@
         "https://*/*"
       ],
       "js": [
+        "src/content/consolepatch.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
         "src/content/index.js"
       ],
       "run_at": "document_idle"

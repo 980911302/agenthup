@@ -6,7 +6,7 @@
 import { computed, onUnmounted } from 'vue'
 import { useChatRun as useSdkChatRun } from '@agenthub-cloud/chat/vue'
 import { client } from '../lib/chatClient'
-import { clientTools } from '../chat/clientTools'
+import { clientToolsTraced } from '../chat/clientTools'
 import { confirmDanger, toast } from '../utils/confirm'
 
 export function useChatRun(options = {}) {
@@ -17,7 +17,7 @@ export function useChatRun(options = {}) {
       `智能体请求执行危险操作「${info.name}」。\n\n${info.argsPreview || '(无入参预览)'}\n\n是否允许执行？`
     ),
     onNotice: message => toast(message),
-    clientTools,
+    clientTools: clientToolsTraced,
     ...options
   })
   // 旧 composable 的 onBeforeUnmount 清理在 SDK 侧收口为 engine.destroy(),这里对齐旧清理时机。

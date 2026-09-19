@@ -7,19 +7,35 @@ const HARD_MAX = 400000
 const INTERACTIVE = 'a, button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [contenteditable="true"]'
 const ALL_NODES = INTERACTIVE + ', h1, h2, h3, h4, h5, h6, p, li, img, [role="heading"]'
 const STALE = (id) => `页面已变化（快照 ${id || '?'} 已失效），请重新 readPage 后再操作。`
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const snapshot = { id: '', url: '', refs: {} }
 let snapshotSeq = 0
 let reqSeq = 0
 const requestLog = []
 const requestBodies = new Map()
+let consoleSeq = 0
+const consoleLog = []
 
 window.addEventListener('message', (event) => {
   if (event.source !== window) return
   const data = event.data
-  if (!data || data.source !== 'agenthub-net' || data.type !== 'captured') return
-  ingestCaptured(data.record || {})
+  if (!data || typeof data.source !== 'string') return
+  if (data.source === 'agenthub-net' && data.type === 'captured') {
+    ingestCaptured(data.record || {})
+    return
+  }
+  if (data.source === 'agenthub-console' && data.type === 'entry') {
+    ingestConsole(data.entry)
+    return
+  }
+  if (data.source === 'agenthub-console' && data.type === 'flush') {
+    ;(data.entries || []).forEach(ingestConsole)
+  }
 })
+
+// 向 MAIN 侧 console 探针要启动前的缓冲(它在 document_start 就开始捕获)
+window.postMessage({ source: 'agenthub-console', type: 'hello' }, '*')
 
 function boot() {
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -52,9 +68,23 @@ function dispatch(msg) {
     case 'resolveRef':
       return resolveRef(msg.ref, msg.snapshotId)
     case 'click':
-      return clickRef(msg.ref, msg.snapshotId)
+      return clickRef(msg)
     case 'fillInput':
-      return fillRef(msg.ref, msg.value, msg.snapshotId)
+      return fillRef(msg)
+    case 'scroll':
+      return scrollPage(msg)
+    case 'pressKey':
+      return pressKey(msg)
+    case 'hover':
+      return hoverRef(msg.ref, msg.snapshotId)
+    case 'dropdownOptions':
+      return dropdownOptions(msg.ref, msg.snapshotId)
+    case 'selectDropdownOption':
+      return selectDropdownOption(msg.ref, msg.text, msg.snapshotId)
+    case 'waitFor':
+      return waitFor(msg)
+    case 'getConsole':
+      return getConsole(msg)
     case 'listRequests':
       return listRequests(msg)
     case 'readRequest':
@@ -87,6 +117,17 @@ function ingestCaptured(raw) {
     const old = requestLog.shift()
     requestBodies.delete(old.id)
   }
+}
+
+function ingestConsole(raw) {
+  consoleSeq += 1
+  consoleLog.push({
+    id: 'c' + consoleSeq,
+    ts: Number(raw.ts) || Date.now(),
+    level: String(raw.level || 'log'),
+    text: String(raw.text || '').slice(0, 500)
+  })
+  if (consoleLog.length > 500) consoleLog.shift()
 }
 
 function escapeAttr(s) {
@@ -302,15 +343,42 @@ function readPage(msg) {
   }
 }
 
+/** 不触发布局的粗筛文本:只读属性,绝不取 innerText(它对每个元素强制布局,大页面会吃满超时)。 */
+function cheapTextOf(el) {
+  const parts = [
+    el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'),
+    el.getAttribute('name'), el.getAttribute('alt'), el.id, el.value,
+    el.tagName === 'A' ? el.href : ''
+  ]
+  return parts.map((p) => p || '').join(' ').toLowerCase()
+}
+
 function findInPage(msg) {
   const query = String(msg.query || '').trim().toLowerCase()
   if (!query) throw new Error('缺少 query')
   const limit = Number(msg.limit) > 0 ? Number(msg.limit) : 20
   const hay = [...document.querySelectorAll(ALL_NODES)].filter(visible)
-  const matched = hay.filter((el) => {
-    const blob = (labelOf(el) + ' ' + (el.innerText || '') + ' ' + (el.href || '') + ' ' + (el.name || '')).toLowerCase()
-    return blob.includes(query)
-  }).slice(0, limit)
+  // 两段式:属性粗筛零布局成本;粗筛不够填满 limit 才对剩余元素逐个取 innerText 精筛。
+  // 命中通常落在 aria-label/placeholder/title 等属性上,精筛次数远小于全页元素数。
+  const coarse = []
+  const rest = []
+  for (const el of hay) {
+    ;(cheapTextOf(el).includes(query) ? coarse : rest).push(el)
+  }
+  let matched = coarse.slice(0, limit)
+  if (matched.length < limit) {
+    for (const el of rest) {
+      const blob = ((el.innerText || '') + ' '
+        + (el.labels && el.labels[0] ? el.labels[0].innerText : '')).toLowerCase()
+      if (blob.includes(query)) {
+        matched.push(el)
+        if (matched.length >= limit) break
+      }
+    }
+    // 两段合并后按 DOM 顺序还原,与单段实现输出顺序一致
+    const rank = new Map(hay.map((el, i) => [el, i]))
+    matched.sort((a, b) => rank.get(a) - rank.get(b))
+  }
   const { id, lines } = commitSnapshot(matched)
   const listing = `snapshotId: ${id}\nquery: ${query}\n命中 ${matched.length} 个\n\n`
     + (lines.join('\n') || '(没有匹配)')
@@ -326,11 +394,20 @@ function findInPage(msg) {
   }
 }
 
-function clickRef(ref, snapshotId) {
-  const el = lookupRef(ref, snapshotId)
+/** 操作后顺带给一份紧凑新快照:模型不必再单独 readPage 一次(业界 includeSnapshot 惯例)。 */
+function freshSnapshot(cap) {
+  const nodes = [...document.querySelectorAll(INTERACTIVE)].filter(visible).slice(0, cap)
+  const { id, lines } = commitSnapshot(nodes)
+  return { snapshotId: id, snapshot: `snapshotId: ${id}\n${lines.join('\n') || '(没有可见元素)'}` }
+}
+
+function clickRef(msg) {
+  const el = lookupRef(msg.ref, msg.snapshotId)
   el.scrollIntoView({ block: 'center', inline: 'nearest' })
   el.click()
-  return { ok: true, snapshotId, result: '已点击 ' + ref + '（' + roleOf(el) + ' "' + labelOf(el) + '"）' }
+  const out = { ok: true, snapshotId: msg.snapshotId, result: '已点击 ' + msg.ref + '（' + roleOf(el) + ' "' + labelOf(el) + '"）' }
+  if (msg.includeSnapshot) Object.assign(out, freshSnapshot(30))
+  return out
 }
 
 function setNativeValue(el, value) {
@@ -344,11 +421,11 @@ function setNativeValue(el, value) {
   el.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
-function fillRef(ref, value, snapshotId) {
-  const el = lookupRef(ref, snapshotId)
+function fillRef(msg) {
+  const el = lookupRef(msg.ref, msg.snapshotId)
   el.scrollIntoView({ block: 'center', inline: 'nearest' })
   el.focus()
-  const text = value == null ? '' : String(value)
+  const text = msg.value == null ? '' : String(msg.value)
   if (el.isContentEditable) {
     el.textContent = text
     el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -358,7 +435,234 @@ function fillRef(ref, value, snapshotId) {
   } else {
     setNativeValue(el, text)
   }
-  return { ok: true, snapshotId, result: '已向 ' + ref + ' 填入 ' + text.length + ' 个字符' }
+  const out = { ok: true, snapshotId: msg.snapshotId, result: '已向 ' + msg.ref + ' 填入 ' + text.length + ' 个字符' }
+  if (msg.includeSnapshot) Object.assign(out, freshSnapshot(30))
+  return out
+}
+
+/* ---------- 滚动(nanobrowser scroll_to_percent / previous_page / scroll_to_text 语义) ---------- */
+
+function scrollStateOf(sc) {
+  const max = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0))
+  return { top: sc.scrollTop || 0, max, client: sc.clientHeight || 0 }
+}
+
+function findVisibleText(text, nth) {
+  const needle = String(text || '').toLowerCase()
+  if (!needle) return 0
+  let count = 0
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT
+      // 不可见文本直接剪掉,和 extractMainText 同一个判法
+      if (node.parentElement && node.parentElement.getClientRects().length === 0) return NodeFilter.FILTER_REJECT
+      return NodeFilter.FILTER_ACCEPT
+    }
+  })
+  while (walker.nextNode()) {
+    const hay = walker.currentNode.nodeValue.toLowerCase()
+    let idx = hay.indexOf(needle)
+    while (idx !== -1) {
+      count += 1
+      if (count === nth) {
+        walker.currentNode.parentElement.scrollIntoView({ block: 'center', inline: 'nearest' })
+        return count
+      }
+      idx = hay.indexOf(needle, idx + needle.length)
+    }
+  }
+  return 0
+}
+
+function scrollPage(msg) {
+  let sc
+  let scope = '页面'
+  if (msg.ref) {
+    const el = lookupRef(msg.ref, msg.snapshotId)
+    if (el.scrollHeight <= el.clientHeight + 1) {
+      throw new Error('该元素没有可滚动内容(scrollHeight ≤ clientHeight)。若想滚动的是它外层的容器,请对容器元素滚动。')
+    }
+    sc = el
+    scope = '元素内'
+  } else {
+    sc = document.scrollingElement || document.documentElement
+  }
+  const st = scrollStateOf(sc)
+
+  // 1) 滚到第 n 次出现的文本
+  if (msg.text != null && msg.text !== '') {
+    const nth = Math.max(1, Number(msg.nth) || 1)
+    const found = findVisibleText(msg.text, nth)
+    if (!found) {
+      return { ok: true, result: `未找到第 ${nth} 次出现的 "${msg.text}"(当前视口内共出现 ${found} 次),可用 findInPage 确认后重试` }
+    }
+    const st2 = scrollStateOf(sc)
+    return { ok: true, result: `已滚动到 "${msg.text}" 第 ${nth} 次出现处(${scope},当前 ${Math.round((st2.max ? st2.top / st2.max : 0) * 100)}%)` }
+  }
+
+  // 2) 滚到百分比(nanobrowser: 0=顶 100=底,clamp 后直接设 scrollTop)
+  const pct = Number(msg.percent)
+  if (Number.isFinite(pct)) {
+    const target = Math.min(100, Math.max(0, pct))
+    sc.scrollTop = st.max * target / 100
+    return { ok: true, result: `已${scope}滚动到 ${target}%`, percent: target, atTop: target === 0, atBottom: target === 100 }
+  }
+
+  // 3) 按屏翻(browser-use: pages 0.5–10)
+  const pages = Math.min(10, Math.max(0.5, Number(msg.pages) > 0 ? Number(msg.pages) : 1))
+  const down = msg.down !== false
+  const before = st.top
+  sc.scrollTop = down ? Math.min(st.max, before + st.client * pages) : Math.max(0, before - st.client * pages)
+  const after = scrollStateOf(sc)
+  const percent = st.max ? Math.round(after.top / st.max * 100) : 0
+  if (after.top === before) {
+    const where = down ? '底部' : '顶部'
+    return { ok: true, result: `${scope}已处于${where},无法继续${down ? '向下' : '向上'}滚`, percent, atTop: !down || after.top === 0, atBottom: down || after.top >= st.max }
+  }
+  return {
+    ok: true,
+    result: `已${scope}${down ? '向下' : '向上'}翻 ${pages} 屏,当前 ${percent}%`,
+    percent,
+    atTop: after.top === 0,
+    atBottom: after.top >= st.max
+  }
+}
+
+/* ---------- 键盘与悬停 ---------- */
+
+const SPECIAL_KEYS = {
+  enter: ['Enter', 'Enter'], tab: ['Tab', 'Tab'], escape: ['Escape', 'Escape'], esc: ['Escape', 'Escape'],
+  backspace: ['Backspace', 'Backspace'], delete: ['Delete', 'Delete'], del: ['Delete', 'Delete'],
+  arrowup: ['ArrowUp', 'ArrowUp'], arrowdown: ['ArrowDown', 'ArrowDown'],
+  arrowleft: ['ArrowLeft', 'ArrowLeft'], arrowright: ['ArrowRight', 'ArrowRight'],
+  up: ['ArrowUp', 'ArrowUp'], down: ['ArrowDown', 'ArrowDown'], left: ['ArrowLeft', 'ArrowLeft'], right: ['ArrowRight', 'ArrowRight'],
+  pageup: ['PageUp', 'PageUp'], pagedown: ['PageDown', 'PageDown'],
+  home: ['Home', 'Home'], end: ['End', 'End'], space: [' ', 'Space']
+}
+const MODIFIERS = { control: 'ctrlKey', ctrl: 'ctrlKey', shift: 'shiftKey', alt: 'altKey', option: 'altKey', meta: 'metaKey', cmd: 'metaKey', command: 'metaKey' }
+
+function parseCombo(raw) {
+  const parts = String(raw || '').trim().split('+').map((s) => s.trim()).filter(Boolean)
+  if (!parts.length) throw new Error('keys 不能为空')
+  const base = parts.pop()
+  const init = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false }
+  for (const p of parts) {
+    const m = MODIFIERS[p.toLowerCase()]
+    if (!m) throw new Error(`不支持的修饰键 "${p}"(可用 Control/Ctrl、Shift、Alt/Option、Meta/Cmd)`)
+    init[m] = true
+  }
+  const special = SPECIAL_KEYS[base.toLowerCase()]
+  if (special) return { key: special[0], code: special[1], ...init }
+  if (base.length === 1) return { key: base, code: 'Key' + base.toUpperCase(), ...init }
+  // F1-F12、PrintScreen 等直接透传
+  return { key: base, code: base, ...init }
+}
+
+function pressKey(msg) {
+  const combo = parseCombo(msg.keys)
+  let target = document.activeElement || document.body
+  if (msg.ref) {
+    target = lookupRef(msg.ref, msg.snapshotId)
+    if (target.focus) target.focus()
+  }
+  const init = { ...combo, bubbles: true, cancelable: true }
+  target.dispatchEvent(new KeyboardEvent('keydown', init))
+  target.dispatchEvent(new KeyboardEvent('keyup', init))
+  return { ok: true, result: `已发送按键 ${msg.keys}` }
+}
+
+function hoverRef(ref, snapshotId) {
+  const el = lookupRef(ref, snapshotId)
+  const r = el.getBoundingClientRect()
+  const x = r.left + r.width / 2
+  const y = r.top + r.height / 2
+  const common = { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window }
+  el.dispatchEvent(new PointerEvent('pointerover', common))
+  el.dispatchEvent(new MouseEvent('mouseover', common))
+  el.dispatchEvent(new MouseEvent('mouseenter', { ...common, bubbles: false }))
+  el.dispatchEvent(new PointerEvent('pointermove', common))
+  el.dispatchEvent(new MouseEvent('mousemove', common))
+  return { ok: true, result: `已悬停在 ${ref}（${roleOf(el)} "${labelOf(el)}"）` }
+}
+
+/* ---------- 下拉框(nanobrowser 两步式:先列选项,再按精确文本选) ---------- */
+
+function requireSelect(ref, snapshotId) {
+  const el = lookupRef(ref, snapshotId)
+  if (el.tagName !== 'SELECT') {
+    throw new Error(`${ref} 不是原生下拉框(select),而是 ${el.tagName.toLowerCase()}。自定义下拉组件请先 click 展开再 findInPage 找选项。`)
+  }
+  return el
+}
+
+function dropdownOptions(ref, snapshotId) {
+  const el = requireSelect(ref, snapshotId)
+  const options = [...el.options].map((o, i) => ({
+    index: i, value: o.value, text: o.textContent.trim(), selected: o.selected
+  }))
+  return { ok: true, count: options.length, options }
+}
+
+function selectDropdownOption(ref, text, snapshotId) {
+  const el = requireSelect(ref, snapshotId)
+  const want = String(text ?? '').trim()
+  if (!want) throw new Error('缺少 text:先用 dropdownOptions 查看选项,再按显示文本精确选择')
+  const all = [...el.options]
+  const opt = all.find((o) => o.textContent.trim() === want)
+    || all.find((o) => o.value === want)
+  if (!opt) {
+    throw new Error(`没有选项 "${want}"。可用选项:\n` + all.map((o) => o.textContent.trim()).join('\n'))
+  }
+  el.value = opt.value
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+  return { ok: true, result: `已选择 "${opt.textContent.trim()}"` }
+}
+
+/* ---------- 等待谓词 ---------- */
+
+async function waitFor(msg) {
+  const seconds = Number(msg.seconds)
+  if (Number.isFinite(seconds) && seconds > 0 && !msg.text && !msg.textGone) {
+    const s = Math.min(10, seconds)
+    await sleep(s * 1000)
+    return { ok: true, result: `已等待 ${s} 秒` }
+  }
+  const wantGone = !!msg.textGone
+  const needle = String(msg.text || msg.textGone || '').trim()
+  if (!needle) throw new Error('waitFor 需要 text(等出现)/ textGone(等消失)/ seconds(纯等待)之一')
+  const timeout = Math.min(18000, Number(msg.timeout) > 0 ? Number(msg.timeout) : 10000)
+  const t0 = Date.now()
+  const hit = () => String(document.body ? document.body.innerText : '').includes(needle)
+  for (;;) {
+    const has = hit()
+    if (wantGone ? !has : has) {
+      return { ok: true, result: `"${needle}"${wantGone ? ' 已消失' : ' 已出现'},等待 ${Date.now() - t0}ms` }
+    }
+    if (Date.now() - t0 >= timeout) {
+      throw new Error(`等待超时(${Math.round(timeout / 1000)} 秒):文本 "${needle}" ${wantGone ? '仍未消失' : '未出现'}。可换更短的关键词重试,或直接 getPageContent 看当前状态。`)
+    }
+    await sleep(300)
+  }
+}
+
+/* ---------- 控制台回读 ---------- */
+
+function getConsole(msg) {
+  const limit = Number(msg.limit) > 0 ? Number(msg.limit) : 50
+  const since = Number(msg.since) > 0 ? Number(msg.since) : 0
+  const types = Array.isArray(msg.types) && msg.types.length
+    ? msg.types.map((s) => String(s).toLowerCase())
+    : []
+  const rows = consoleLog.filter((r) => {
+    if (since && r.ts < since) return false
+    if (types.length && !types.includes(r.level)) return false
+    return true
+  }).slice(-limit)
+  const hint = consoleLog.length
+    ? ''
+    : '尚未捕获到控制台输出。若页面在安装插件前已打开,请刷新后重试(探针随页面注入)。'
+  return { ok: true, result: JSON.stringify({ count: rows.length, hint, entries: rows }) }
 }
 
 function listRequests(msg) {

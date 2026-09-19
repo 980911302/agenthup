@@ -23,6 +23,13 @@ function manifestScripts() {
   return chrome.runtime.getManifest().content_scripts || []
 }
 
+/** 从运行时 manifest 取构建后的 MAIN world 脚本路径（crxjs 会改写成 assets/xxx.js）。 */
+function mainWorldFiles(match) {
+  const hit = manifestScripts().find((s) => (s.world || 'ISOLATED') === 'MAIN'
+    && (s.js || []).some((f) => String(f).includes(match)))
+  return hit?.js || []
+}
+
 async function injectWorld(tabId, world) {
   const scripts = manifestScripts()
   const hit = scripts.find((s) => (s.world || 'ISOLATED') === world)
@@ -71,9 +78,9 @@ async function ensureContentScript(tabId) {
 
 // content script 不应答时不能干等：服务端渠道超时是 120 秒，白占满一轮体验极差。
 // 这里主动设上限，超了返回可读错误，模型能立刻换别的办法。
-// askUserToPick 是合法长等待（等用户点页面，最长 90 秒），单独给更长的窗口。
 const TAB_TIMEOUT_MS = 15000
-const TAB_TIMEOUT_OVERRIDES = { askUserToPick: 95000 }
+// waitFor 在 content script 里轮询等文本,自身上限 18s,给它单独放宽通道超时
+const TAB_TIMEOUT_OVERRIDES = { waitFor: 20000 }
 
 // 导航刚发生时 content script 往往还没注册监听，Chrome 直接报「接收端不存在」。
 // 这是瞬时状态，退避重试几次基本都能成；不重试的话模型会以为页面读不了而放弃。
@@ -128,8 +135,11 @@ async function activeTab() {
 async function tabById(tabId) {
   if (tabId == null || tabId === '') return activeTab()
   const id = Number(tabId)
-  if (!Number.isFinite(id)) throw new Error('tabId 无效')
-  return chrome.tabs.get(id)
+  if (!Number.isFinite(id)) throw new Error('tabId 无效：' + tabId)
+  return chrome.tabs.get(id).catch(() => {
+    throw new Error('标签页 ' + id + ' 不存在或已关闭（浏览器重启后 tabId 会全部变化，旧会话里记住的 id 不能复用）。'
+      + '用 listTabs 获取当前有效的 tabId，或不带 tabId 直接操作当前标签页。')
+  })
 }
 
 /**
@@ -412,12 +422,13 @@ export function registerBrowserTools() {
 
   register({
     name: 'click',
-    description: '点击 readPage / findInPage 返回的元素。必须传 snapshotId。点完一般接着要读正文，用 batch 把 click 与 getPageContent 合成一次往返，别分两次调。',
+    description: '点击 readPage / findInPage 返回的元素。必须传 snapshotId。点完一般接着要读正文,用 batch 把 click 与 getPageContent 合成一次往返,别分两次调;或带 includeSnapshot 让点击结果直接捎回新快照。',
     parameters: {
       type: 'object',
       properties: {
         ref: { type: 'string' },
         snapshotId: { type: 'string' },
+        includeSnapshot: { type: 'boolean', description: '点击后顺带返回新元素快照(前 30 个交互元素),省一次 readPage' },
         tabId: { type: 'string' }
       },
       required: ['ref', 'snapshotId']
@@ -431,7 +442,13 @@ export function registerBrowserTools() {
     if (!preview?.ok) throw new Error(preview?.error || UNSUPPORTED)
     await confirmAction('click', '允许点击页面元素？', `AI 要点击 ${ref}（${preview.role} "${preview.label}"）。`, internal)
     const before = tab.url
-    const out = unwrap(await sendToTab(tab.id, { type: 'click', ref, snapshotId }))
+    const payload = unwrap(await sendToTab(tab.id, {
+      type: 'click', ref, snapshotId, includeSnapshot: args?.includeSnapshot === true
+    }))
+    let out = typeof payload === 'string' ? payload : String(payload?.result || '已点击')
+    if (typeof payload === 'object' && payload?.snapshot) {
+      out += `\n\n[快照已更新 ${payload.snapshotId}]\n${payload.snapshot}`
+    }
     // 只在 batch 内部等跳转:单独调用时后面天然隔着一次模型往返,不必多花这 1 秒
     if (internal === true) {
       const landed = await waitUrlChange(tab.id, before)
@@ -442,13 +459,14 @@ export function registerBrowserTools() {
 
   register({
     name: 'fillInput',
-    description: '向 readPage / findInPage 返回的输入框填入文字。必须传 snapshotId。',
+    description: '向 readPage / findInPage 返回的输入框填入文字。必须传 snapshotId。原生 <select> 下拉请改用 dropdownOptions + selectDropdownOption 两步式,按显示文本选更稳。',
     parameters: {
       type: 'object',
       properties: {
         ref: { type: 'string' },
         snapshotId: { type: 'string' },
         value: { type: 'string' },
+        includeSnapshot: { type: 'boolean', description: '填完后顺带返回新元素快照(前 30 个交互元素)' },
         tabId: { type: 'string' }
       },
       required: ['ref', 'snapshotId', 'value']
@@ -463,7 +481,177 @@ export function registerBrowserTools() {
     if (!preview?.ok) throw new Error(preview?.error || UNSUPPORTED)
     const shown = value.length > 80 ? value.slice(0, 80) + '…' : value
     await confirmAction('fillInput', '允许向页面填入文字？', `AI 要向 ${ref}（${preview.role} "${preview.label}"）填入：${shown || '（空）'}`, internal)
-    return unwrap(await sendToTab(tab.id, { type: 'fillInput', ref, snapshotId, value }))
+    const payload = unwrap(await sendToTab(tab.id, {
+      type: 'fillInput', ref, snapshotId, value, includeSnapshot: args?.includeSnapshot === true
+    }))
+    let out = typeof payload === 'string' ? payload : String(payload?.result || '已填入')
+    if (typeof payload === 'object' && payload?.snapshot) {
+      out += `\n\n[快照已更新 ${payload.snapshotId}]\n${payload.snapshot}`
+    }
+    return out
+  })
+
+  register({
+    name: 'scroll',
+    description: '滚动页面或元素容器。三种方式任选:percent 滚到高度百分比(0=顶 100=底);down+pages 按屏翻;text+nth 滚到第 n 次出现的文本。当前视口找不到想点的元素时,先 scroll 到它附近再 findInPage,可用 batch 合成一次往返。',
+    parameters: {
+      type: 'object',
+      properties: {
+        percent: { type: 'number', description: '滚到文档/元素高度的百分比,0=顶部,100=底部' },
+        down: { type: 'boolean', description: '按屏翻时的方向,默认 true(向下)' },
+        pages: { type: 'number', description: '翻几屏,0.5–10,默认 1' },
+        text: { type: 'string', description: '滚动到该文本第 nth 次出现的位置' },
+        nth: { type: 'integer', description: '第几次出现,默认 1' },
+        ref: { type: 'string', description: '在该元素容器内滚动(需配 snapshotId)' },
+        snapshotId: { type: 'string' },
+        tabId: { type: 'string' }
+      }
+    }
+  }, async (args) => {
+    const tab = await tabById(args?.tabId)
+    return unwrap(await sendToTab(tab.id, {
+      type: 'scroll',
+      percent: args?.percent, down: args?.down, pages: args?.pages,
+      text: args?.text, nth: args?.nth, ref: args?.ref, snapshotId: args?.snapshotId
+    }))
+  })
+
+  register({
+    name: 'pressKey',
+    description: '发送按键或组合键:Enter、Escape、PageDown、Control+A、Control+Shift+T 等,可带 ref+snapshotId 先聚焦到元素。注意:合成按键不触发剪贴板类快捷键(Ctrl+C/V)与表单原生提交,这两类场景改用 fillInput 后 click 提交按钮。',
+    parameters: {
+      type: 'object',
+      properties: {
+        keys: { type: 'string', description: '如 Enter / Escape / PageDown / Control+A / Control+Shift+T' },
+        ref: { type: 'string', description: '先聚焦该元素再发键' },
+        snapshotId: { type: 'string' },
+        tabId: { type: 'string' }
+      },
+      required: ['keys']
+    }
+  }, async (args) => {
+    const tab = await tabById(args?.tabId)
+    return unwrap(await sendToTab(tab.id, { type: 'pressKey', keys: args?.keys, ref: args?.ref, snapshotId: args?.snapshotId }))
+  })
+
+  register({
+    name: 'hover',
+    description: '悬停在指定元素上,触发悬停菜单、tooltip 等。悬停后弹出的内容用 readPage / findInPage 读取。',
+    parameters: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string' },
+        snapshotId: { type: 'string' },
+        tabId: { type: 'string' }
+      },
+      required: ['ref', 'snapshotId']
+    }
+  }, async (args) => {
+    const tab = await tabById(args?.tabId)
+    return unwrap(await sendToTab(tab.id, { type: 'hover', ref: args?.ref, snapshotId: args?.snapshotId }))
+  })
+
+  register({
+    name: 'dropdownOptions',
+    description: '列出原生 <select> 下拉框的全部选项。fillInput 对 select 只能按 value 匹配,选项值和显示文本经常不一致,所以下拉框一律走本工具 + selectDropdownOption 两步。',
+    parameters: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string' },
+        snapshotId: { type: 'string' },
+        tabId: { type: 'string' }
+      },
+      required: ['ref', 'snapshotId']
+    }
+  }, async (args) => {
+    const tab = await tabById(args?.tabId)
+    return unwrap(await sendToTab(tab.id, { type: 'dropdownOptions', ref: args?.ref, snapshotId: args?.snapshotId }))
+  })
+
+  register({
+    name: 'selectDropdownOption',
+    description: '按显示文本精确选择原生 <select> 下拉项。必须先用 dropdownOptions 拿到选项列表,text 要和选项文本一字不差;没命中会列出全部可选文本。',
+    parameters: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string' },
+        snapshotId: { type: 'string' },
+        text: { type: 'string', description: '选项的显示文本,需与 dropdownOptions 返回的完全一致' },
+        tabId: { type: 'string' }
+      },
+      required: ['ref', 'snapshotId', 'text']
+    }
+  }, async (args) => {
+    const tab = await tabById(args?.tabId)
+    return unwrap(await sendToTab(tab.id, { type: 'selectDropdownOption', ref: args?.ref, snapshotId: args?.snapshotId, text: args?.text }))
+  })
+
+  register({
+    name: 'waitFor',
+    description: '等待页面变化,三选一:text 等某文本出现;textGone 等加载指示消失;seconds 纯等待(≤10 秒,无明确依据别用)。点击触发异步加载后用它,比反复 getPageContent 省往返;超时会报错,届时换更短关键词或直接读页面。',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '等待该文本出现(页面任意位置)' },
+        textGone: { type: 'string', description: '等待该文本消失(如 loading 字样)' },
+        seconds: { type: 'integer', description: '纯等待秒数,≤10' },
+        timeout: { type: 'integer', description: '最长等待毫秒,默认 10000,上限 18000' },
+        tabId: { type: 'string' }
+      }
+    }
+  }, async (args) => {
+    const tab = await tabById(args?.tabId)
+    return unwrap(await sendToTab(tab.id, {
+      type: 'waitFor', text: args?.text, textGone: args?.textGone, seconds: args?.seconds, timeout: args?.timeout
+    }))
+  })
+
+  register({
+    name: 'consoleMessages',
+    description: '读取页面控制台输出(error/warn/info/log/debug,含未捕获异常)。调 Web 页面问题时的第一手线索;配合 listRequests/readRequest 一起用。默认返回最近 50 条,可用 types 过滤级别。',
+    parameters: {
+      type: 'object',
+      properties: {
+        types: { type: 'array', items: { type: 'string' }, description: '按级别过滤,如 ["error","warn"]' },
+        limit: { type: 'integer', description: '默认 50' },
+        since: { type: 'integer', description: '只看该时间戳之后的' },
+        tabId: { type: 'string' }
+      }
+    }
+  }, async (args) => {
+    const tab = await tabById(args?.tabId)
+    // 幂等注入 MAIN 探针:覆盖装插件前已打开、或探针尚未初始化的页面。
+    // 路径必须从运行时 manifest 取——crxjs 构建后真实路径在 assets/ 下。
+    const patchFiles = mainWorldFiles('consolepatch')
+    if (patchFiles.length) {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id }, files: patchFiles, world: 'MAIN'
+      }).catch(() => { /* 注入不了的页面交给 sendToTab 报「类型不支持」 */ })
+    }
+    return unwrap(await sendToTab(tab.id, { type: 'getConsole', types: args?.types, limit: args?.limit, since: args?.since }))
+  })
+
+  register({
+    name: 'switchTab',
+    description: '切换到已打开的标签页(listTabs 拿 tabId)。切过去之后,读取/操作类工具默认作用于当前标签。和 navigate 不同:它不改变任何页面的地址,只在已有标签间切换。',
+    parameters: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'string' },
+        bringToFront: { type: 'boolean', description: '默认 true,同时把窗口带到前台' }
+      },
+      required: ['tabId']
+    }
+  }, async (args) => {
+    const id = Number(args?.tabId)
+    if (!Number.isFinite(id)) throw new Error('tabId 无效')
+    const tab = await chrome.tabs.get(id).catch(() => null)
+    if (!tab) throw new Error('找不到标签页 ' + id + ',用 listTabs 查看当前打开的标签')
+    await chrome.tabs.update(id, { active: true })
+    if (args?.bringToFront !== false) {
+      try { await chrome.windows.update(tab.windowId, { focused: true }) } catch (_) { /* 无焦点权限也照常切换 */ }
+    }
+    return '已切换到: ' + (tab.title || '') + '(' + (tab.url || '') + ')'
   })
 
   register({
@@ -610,9 +798,9 @@ export function registerBrowserTools() {
 
   register({
     name: 'fetchWithSession',
-    description: '用当前标签页的登录态发请求，支持 GET/POST/PUT/PATCH/DELETE 等。'
-      + '仅限当前页同源，或 chrome.storage.local.fetchAllowHosts 白名单内的主机。'
-      + '写操作(非 GET/HEAD)会真实改动对方系统，动手前先跟用户讲清楚要做什么。',
+    description: '用当前标签页的登录态发请求,支持 GET/POST/PUT/PATCH/DELETE 等。'
+      + '仅限当前页同源,或 chrome.storage.local.fetchAllowHosts 白名单内的主机。'
+      + '写操作(POST/PUT/PATCH/DELETE)会真实改动对方系统,执行前必弹确认,拒绝则不执行。',
     parameters: {
       type: 'object',
       properties: {
@@ -644,7 +832,20 @@ export function registerBrowserTools() {
     if (parsed.host !== tabHost && !allow.includes(parsed.host)) {
       throw new Error(`域名不在白名单：${parsed.host}。仅允许当前页同源，或 chrome.storage.local.fetchAllowHosts 中的主机。`)
     }
-    await confirmAction('fetchWithSession', '允许带登录态请求？', `AI 要以 ${method} 访问：${parsed.href}`, internal)
+    // 写操作强制确认:读操作用户看得见响应无所谓,写是改别人系统的后台动作,
+    // 不受 confirmMode 档位影响(档位只管"看得到的页面操作")。batch 内部走
+    // internal=true,由 batch 的合并确认统一问过(见下方 batch 的 risky 判定)。
+    const isWrite = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE'
+    if (internal !== true) {
+      if (isWrite) {
+        const ok = await confirmDanger('允许带登录态写入？',
+          `AI 要以 ${method} 请求：${parsed.href}\n写操作会真实改动对方系统，请确认这是你想要的。`,
+          { okLabel: '允许', cancelLabel: '拒绝' })
+        if (!ok) throw new Error('用户拒绝了该操作')
+      } else {
+        await confirmAction('fetchWithSession', '允许带登录态请求？', `AI 要以 ${method} 访问：${parsed.href}`, internal)
+      }
+    }
     let injected
     try {
       const [ret] = await chrome.scripting.executeScript({
@@ -733,7 +934,11 @@ export function registerBrowserTools() {
     // 否则 sensitive 档下把 fetchWithSession 塞进 batch 就能绕过确认。
     const risky = []
     for (const a of actions) {
-      if (await shouldConfirm(a?.name)) risky.push(a)
+      // fetchWithSession 的写操作不看档位,一律视为 risky(与工具内的强制确认同口径),
+      // 否则默认档下把写请求塞进 batch 就能绕过弹窗。
+      const isWriteFetch = a?.name === 'fetchWithSession'
+        && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(a?.args?.method || 'GET').toUpperCase())
+      if (isWriteFetch || await shouldConfirm(a?.name)) risky.push(a)
     }
     if (risky.length) {
       const lines = risky.map((a) => a.name + ' ' + JSON.stringify(a.args || {})).join('\n')
