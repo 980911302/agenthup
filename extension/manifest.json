@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AgentHub",
   "description": "在侧边栏里和 Agent 对话，并把当前网页交给它读。",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "action": {
     "default_title": "打开 AgentHub 侧边栏",
     "default_icon": {
