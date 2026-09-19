@@ -24,3 +24,11 @@ ruoyi/ruoyi-system/target
 ruoyi-ui/node_modules
 ruoyi-ui/dist
 ruoyi-ui/.git
+
+# 仓库重构后补:所有端的本地依赖、AI 运行时数据、本地工作树不进构建上下文
+**/node_modules
+.claude/
+agent-java/
+extension/dist
+desktop/dist
+website/dist
