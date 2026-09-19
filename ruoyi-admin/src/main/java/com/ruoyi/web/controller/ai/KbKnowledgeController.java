@@ -54,7 +54,7 @@ import com.ruoyi.web.controller.ai.dto.DesktopKbCreateRequest;
 @RequestMapping("/ai/kb")
 public class KbKnowledgeController extends BaseController
 {
-    /** 全局设置的 sys_config 键前缀,见 sql/kb_settings.sql */
+    /** 全局设置的 sys_config 键前缀,见 sql/patches/kb_settings.sql */
     private static final String KB_SETTING_PREFIX = "kb.default.";
 
     private static final String[] KB_SETTING_KEYS = {

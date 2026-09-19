@@ -7,7 +7,7 @@ WebSocket 只活在侧边栏页面里，不放进 service worker（MV3 空闲约
 ## 开发
 
 1. 后端 `8080` 已启动
-2. 存量库执行 `sql/ai_chat_session_client.sql`（若已执行过旧版，再跑 `sql/ai_client_type_browser_ext.sql`）
+2. 存量库执行 `sql/patches/ai_chat_session_client.sql`（若已执行过旧版，再跑 `sql/patches/ai_client_type_browser_ext.sql`）
 3. `application-ai.yml` 打开渠道工具：`ai.chat.tool.channel.enabled: true`
 4. `extension/.env.development` 里 `VITE_APP_BASE_API` 指向后端绝对地址（默认 `http://localhost:8080`）
 5. 安装并构建：

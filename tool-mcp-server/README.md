@@ -51,7 +51,7 @@ mvn -pl tool-mcp-server spring-boot:run
 
 > ⚠️ **主应用侧必须放宽**:给该 MCP server 对应行设置的 `mcp-request-timeout-ms` 要 ≥ bash
 > 上限(600000),否则模型发一条 >60s 的命令,响应还没回来就被 client 掐断、按失败处理。
-> 见 `sql/ai_mcp_tool_server_demo.sql` 示例。
+> 见 `sql/patches/ai_mcp_tool_server_demo.sql` 示例。
 
 ## 与内置行为的一致性(逐工具)
 
@@ -101,7 +101,7 @@ bind,读写落到 `{workspace-root}/{workspaceKey}` —— 与主应用工作区
 
 ## 集成主应用
 
-1. 在 `sql/ai_mcp_tool_server_demo.sql` 插入一条 `ai_mcp_server`,enabled 后
+1. 在 `sql/patches/ai_mcp_tool_server_demo.sql` 插入一条 `ai_mcp_server`,enabled 后
    `DynamicMcpService.connectAll` 自动建会话、同步 `ai_tool`、进 `ToolCallbackRegistry`。
 2. 因远端工具名与内置完全相同,`ai_tool.tool_code` 唯一键 + last-write-wins 会互相覆盖。
    用 `ruoyi.ai.tool.exec-tools-mode` 开关:`local`(默认)注册本地执行型工具;**`mcp`** 时主应用

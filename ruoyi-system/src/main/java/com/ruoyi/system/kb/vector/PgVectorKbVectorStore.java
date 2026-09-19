@@ -191,7 +191,7 @@ public class PgVectorKbVectorStore implements KbVectorStore
         {
             throw new ServiceException(
                 "不支持的向量维度 " + dim + ",预建维度: " + SUPPORTED_DIMS
-                    + "。请换模型或扩展 sql/kb_pg.sql 预建表。");
+                    + "。请换模型或扩展 sql/patches/kb_pg.sql 预建表。");
         }
     }
 

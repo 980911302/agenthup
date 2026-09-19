@@ -41,7 +41,7 @@ public class KbOwnershipTransactionService
         }
         if (kbAclMemberMapper == null)
         {
-            throw new ServiceException("ACL 表未就绪，请执行 sql/kb_acl_v2.sql");
+            throw new ServiceException("ACL 表未就绪，请执行 sql/patches/kb_acl_v2.sql");
         }
 
         KbKnowledge kb = kbKnowledgeMapper.selectKbKnowledgeByIdForUpdate(kbId);

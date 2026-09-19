@@ -334,7 +334,7 @@ ai:
       core-pool-size: 2
       max-pool-size: 8
       queue-capacity: 100
-    # 知识图谱(Neo4j)。默认关闭:向量检索不受影响;启用前先 docker 起实例并执行 sql/kb_graph.sql
+    # 知识图谱(Neo4j)。默认关闭:向量检索不受影响;启用前先 docker 起实例并执行 sql/patches/kb_graph.sql
     neo4j:
       enabled: true
       uri: bolt://192.168.0.102:7687

@@ -16,7 +16,7 @@ class KbGraphV2SqlIdempotentTest
     @Test
     void migrationFileIsIdempotent() throws Exception
     {
-        Path sql = resolveSql("sql/kb_graph_v2.sql");
+        Path sql = resolveSql("sql/patches/kb_graph_v2.sql");
         String text = Files.readString(sql, StandardCharsets.UTF_8);
         assertTrue(text.contains("create table if not exists kb_graph_run"), "missing run table");
         assertTrue(text.contains("add column if not exists active_run_id"), "missing active_run_id");
@@ -28,8 +28,8 @@ class KbGraphV2SqlIdempotentTest
     @Test
     void fullScriptsIncludeV2Schema() throws Exception
     {
-        String pg = Files.readString(resolveSql("sql/kb_pg.sql"), StandardCharsets.UTF_8);
-        String graph = Files.readString(resolveSql("sql/kb_graph.sql"), StandardCharsets.UTF_8);
+        String pg = Files.readString(resolveSql("sql/patches/kb_pg.sql"), StandardCharsets.UTF_8);
+        String graph = Files.readString(resolveSql("sql/patches/kb_graph.sql"), StandardCharsets.UTF_8);
         assertTrue(pg.contains("kb_graph_run"));
         assertTrue(pg.contains("active_run_id"));
         assertTrue(graph.contains("kb_graph_run"));

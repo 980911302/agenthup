@@ -149,7 +149,7 @@ erDiagram
 ### 4.1 `ai_agent` — 智能体配置
 
 > 存储位置: MySQL
-> 源文件: `ruoyi-system/src/main/resources/mapper/system/AiAgentMapper.xml` + domain `AiAgent.java` + `sql/ai_agent_appearance.sql` + `sql/ai_agent_image_model.sql` + `sql/ai_agent_video_model.sql`(补列)
+> 源文件: `ruoyi-system/src/main/resources/mapper/system/AiAgentMapper.xml` + domain `AiAgent.java` + `sql/patches/ai_agent_appearance.sql` + `sql/patches/ai_agent_image_model.sql` + `sql/patches/ai_agent_video_model.sql`(补列)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -158,12 +158,12 @@ erDiagram
 | `agent_name` | varchar(100) | NOT NULL | 智能体名称 |
 | `agent_desc` | varchar(500) | NULL | 智能体描述 |
 | `agent_role` | longtext | NULL | 智能体角色/系统提示词 |
-| `icon` | varchar(64) | NULL | 图标(emoji)—— 见 `sql/ai_agent_appearance.sql` |
+| `icon` | varchar(64) | NULL | 图标(emoji)—— 见 `sql/patches/ai_agent_appearance.sql` |
 | `theme` | varchar(8) | NULL | 主题色索引(0-7) |
 | `load_local_doc` | char(1) | default '0' | 是否加载本地 `agents.md` |
 | `model_code` | varchar(100) | NULL | 绑定对话模型(关联 `ai_model.model_code`) |
-| `image_model_code` | varchar(100) | NULL | 绑定生图模型(`model_type=IMAGE`),见 `sql/ai_agent_image_model.sql` |
-| `video_model_code` | varchar(100) | NULL | 绑定视频模型(`model_type=VIDEO`),见 `sql/ai_agent_video_model.sql` |
+| `image_model_code` | varchar(100) | NULL | 绑定生图模型(`model_type=IMAGE`),见 `sql/patches/ai_agent_image_model.sql` |
+| `video_model_code` | varchar(100) | NULL | 绑定视频模型(`model_type=VIDEO`),见 `sql/patches/ai_agent_video_model.sql` |
 | `tts_model_code` | varchar(100) | NULL | 绑定语音合成模型(`model_type=TTS`) |
 | `sort` | int(4) | default 0 | 显示顺序 |
 | `status` | char(1) | default '0' | 状态(0 正常 / 1 停用) |
@@ -205,8 +205,8 @@ erDiagram
 
 ### 5.2 `ai_model` — 模型元数据
 
-> 源文件: `AiModelMapper.xml` + `sql/ai_chat_attachment.sql`(补 `vision_enabled` 列,已过时)
-> + `sql/ai_model_input_modalities.sql`(补 `input_modalities` 列,**当前判定依据**)
+> 源文件: `AiModelMapper.xml` + `sql/patches/ai_chat_attachment.sql`(补 `vision_enabled` 列,已过时)
+> + `sql/patches/ai_model_input_modalities.sql`(补 `input_modalities` 列,**当前判定依据**)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -217,7 +217,7 @@ erDiagram
 | `context_window` | int(11) | default 0 | 上下文窗口 token 数 |
 | `max_output_tokens` | int(11) | default 0 | 最大输出 token |
 | `reasoning_enabled` | char(1) | default '0' | 是否开启推理/思考(0 关闭 / 1 开启)；运行时控制请求参数及 reasoning 的记录与展示 |
-| `input_modalities` | varchar(64) | default '' | **模型能接收哪些输入模态**,逗号分隔:`image` / `file` / `video` / `audio`,空串=纯文本。判定统一走 `ModelInputModalities`,`sql/ai_model_input_modalities.sql` 补列 |
+| `input_modalities` | varchar(64) | default '' | **模型能接收哪些输入模态**,逗号分隔:`image` / `file` / `video` / `audio`,空串=纯文本。判定统一走 `ModelInputModalities`,`sql/patches/ai_model_input_modalities.sql` 补列 |
 | `vision_enabled` | char(1) | default '0' | **已废弃,不要用它做判定**。上一代的布尔开关,现由代码按 `input_modalities` 是否含 `image` 单向同步,仅为存量查询保留 |
 | `sort` | int(4) | default 0 | 显示顺序 |
 | `status` / `del_flag` / `audit` | — | — | 标准字段 |
@@ -230,7 +230,7 @@ erDiagram
 
 ### 5.3 `ai_model_channel` — 模型×渠道多对多
 
-> 源文件: `AiModelChannelMapper.xml` + `sql/ai_model_supply_refactor.sql`(补 `retry_count` 列)
+> 源文件: `AiModelChannelMapper.xml` + `sql/patches/ai_model_supply_refactor.sql`(补 `retry_count` 列)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -241,15 +241,15 @@ erDiagram
 | `input_price` | decimal(18,6) | NULL | 输入单价(元/1K token) |
 | `output_price` | decimal(18,6) | NULL | 输出单价 |
 | `weight` | int(11) | default 100 | 权重(用于多渠道负载均衡) |
-| `retry_count` | int(11) | default 0 | 失败重试次数(0=不重试),`sql/ai_model_supply_refactor.sql:3` 补列 |
+| `retry_count` | int(11) | default 0 | 失败重试次数(0=不重试),`sql/patches/ai_model_supply_refactor.sql:3` 补列 |
 | `status` | char(1) | default '0' | 启用/停用 |
-| 审计 | create_by / create_time / update_* / remark | — | **无 `del_flag`**:供应绑定走物理删除(`sql/ai_model_channel_drop_del_flag.sql`)。软删会占着 UK,还逼出复活逻辑 |
+| 审计 | create_by / create_time / update_* / remark | — | **无 `del_flag`**:供应绑定走物理删除(`sql/patches/ai_model_channel_drop_del_flag.sql`)。软删会占着 UK,还逼出复活逻辑 |
 
 **复合唯一键**: `(model_id, channel_id, model_name)` —— 同一模型经同一渠道的不同上游模型名是允许的(如 OpenAI 转发多种下游)。
 
 ### 5.4 `ai_upstream_model` — 渠道可用模型清单
 
-> 源文件:`sql/init/02_ai_model_channel.sql`、`sql/ai_upstream_model.sql`
+> 源文件:`sql/init/02_ai_model_channel.sql`、`sql/patches/ai_upstream_model.sql`
 
 按渠道缓存上游 `/models` 结果。导入与供应候选都查这张表,不实时打上游。非自定义渠道「同步」是先拉成功再删旧数据,空列表拒绝覆盖;自定义渠道手动维护。同步**只动本表**,不碰 `ai_model` / `ai_model_channel`。
 
@@ -265,13 +265,13 @@ erDiagram
 
 ### 6.1 `ai_chat_session` — 会话
 
-> 源文件: `sql/ai_chat_session.sql:11-27` + `sql/ai_chat_context.sql:87-88`(补 `message_count`) + `sql/ai_job.sql:18-21`(补 `session_type` + `source_job_id` + 索引) + `sql/ai_llm_call.sql:55-58`(补 `prompt/completion_tokens` + `llm_call_count`)
+> 源文件: `sql/patches/ai_chat_session.sql:11-27` + `sql/patches/ai_chat_context.sql:87-88`(补 `message_count`) + `sql/patches/ai_job.sql:18-21`(补 `session_type` + `source_job_id` + 索引) + `sql/patches/ai_llm_call.sql:55-58`(补 `prompt/completion_tokens` + `llm_call_count`)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
 | `session_id` | varchar(64) | PK | 会话 ID(UUID 业务生成) |
 | `title` | varchar(200) | default '' | 会话标题(可由首条消息摘要生成) |
-| `session_type` | varchar(20) | default 'chat' | 会话类型(chat / job),`sql/ai_job.sql:19` |
+| `session_type` | varchar(20) | default 'chat' | 会话类型(chat / job),`sql/patches/ai_job.sql:19` |
 | `source_job_id` | bigint(20) | NULL | 来源 Job(`session_type=job` 时回指 `ai_job.job_id`) |
 | `user_id` | bigint(20) | NULL | 发起用户 ID(关联 `sys_user`) |
 | `status` | char(1) | default '0' | 状态(0 活跃 / 1 已结束) |
@@ -287,9 +287,9 @@ erDiagram
 
 ### 6.2 `ai_chat_session_agent` — 会话-智能体关联
 
-> 源文件: `sql/ai_chat_session.sql:35-48` + `sql/ai_llm_call.sql:63-66`(补 `prompt/completion_tokens` + `llm_call_count`)
+> 源文件: `sql/patches/ai_chat_session.sql:35-48` + `sql/patches/ai_llm_call.sql:63-66`(补 `prompt/completion_tokens` + `llm_call_count`)
 >
-> `tool_call_count` 曾由 `sql/ai_chat_context.sql:94-95` 补列,因全代码零引用、恒为 0,已于 2026-08-26 删除(`sql/drop_unused_ai_plan_and_columns.sql`)。工具调用次数需要时从 `ai_chat_message` 按 `tool_name` 非空统计。
+> `tool_call_count` 曾由 `sql/patches/ai_chat_context.sql:94-95` 补列,因全代码零引用、恒为 0,已于 2026-08-26 删除(`sql/patches/drop_unused_ai_plan_and_columns.sql`)。工具调用次数需要时从 `ai_chat_message` 按 `tool_name` 非空统计。
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -308,7 +308,7 @@ erDiagram
 
 ### 6.3 `ai_chat_session_kb` — 会话-知识库关联
 
-> 源文件: `sql/init/03_ai_chat.sql`(会话域建表)+ `sql/ai_chat_session_kb.sql`(已有环境增量脚本)
+> 源文件: `sql/init/03_ai_chat.sql`(会话域建表)+ `sql/patches/ai_chat_session_kb.sql`(已有环境增量脚本)
 > 语义: 知识库选择**归属会话**,替代已废弃的 `ai_agent_kb` 智能体级绑定。新对话在首条消息时由 `ChatRunService.create` 随会话落库,整个会话生效、可中途修改;装配期 `AgentContextFactory#resolveKnowledgeTool` 按 sessionId 查此表生成 `searchKnowledge` 工具。写库时对每个 kbId 做 `requireKb(USE)` 校验(可选用户自己可访问的库)。
 
 | 列名 | 类型 | 约束 | 说明 |
@@ -322,7 +322,7 @@ erDiagram
 
 ### 6.4 `ai_chat_message` — 消息(LLM 上下文 + 前端时间线)
 
-> 源文件: `sql/ai_chat_context.sql:44-80` + `sql/ai_llm_call.sql:71-74`(补 token 列)
+> 源文件: `sql/patches/ai_chat_context.sql:44-80` + `sql/patches/ai_llm_call.sql:71-74`(补 token 列)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -357,11 +357,11 @@ erDiagram
 - `idx_conv_llm(conversation_id, visible_to_llm, message_id)` —— LLM 上下文查询
 - `idx_session_agent(session_id, agent_id)` / `idx_tool_name(tool_name)` / `idx_sub_agent(sub_agent_id)`
 
-> **关键设计**: `visible_to_llm` 是写入即定的"本质属性",不随压缩策略变化;`summary_to_id` 是正交的"是否被压缩替代"维度,运行时动态界定。详见 `sql/ai_chat_context.sql:33-41` 和 `docs/上下文与记忆模块.md`。
+> **关键设计**: `visible_to_llm` 是写入即定的"本质属性",不随压缩策略变化;`summary_to_id` 是正交的"是否被压缩替代"维度,运行时动态界定。详见 `sql/patches/ai_chat_context.sql:33-41` 和 `docs/上下文与记忆模块.md`。
 
 ### 6.5 `ai_chat_run` — 对话运行实例
 
-> 源文件: `sql/ai_chat_run.sql`
+> 源文件: `sql/patches/ai_chat_run.sql`
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -390,11 +390,11 @@ erDiagram
 - `uk_ai_chat_run_request(user_id, client_request_id)` —— 客户端重试幂等
 - `idx_ai_chat_run_session_time(session_id, create_time)` / `idx_ai_chat_run_user_time(user_id, create_time)` / `idx_ai_chat_run_status_heartbeat(status, heartbeat_time)`
 
-> 设计约束见 `sql/ai_chat_run.sql:5-8`,Run 是"运行事实源",上下文文件仅是可重建投影。
+> 设计约束见 `sql/patches/ai_chat_run.sql:5-8`,Run 是"运行事实源",上下文文件仅是可重建投影。
 
 ### 6.6 `ai_chat_attachment` — 附件(无独立表!)
 
-> 源文件: `sql/ai_chat_attachment.sql:42-46`
+> 源文件: `sql/patches/ai_chat_attachment.sql:42-46`
 
 **没有独立表**。附件存于:
 - **文件本体**: 工作区 `{workspaceRoot}/{sessionId}/uploads/`,复用 `WorkspaceSandbox` 路径穿越防护
@@ -404,7 +404,7 @@ erDiagram
 
 ### 6.7 `ai_chat_run_step` — 可恢复步骤投影
 
-> 源文件:`sql/init/03_ai_chat.sql` + `sql/ai_chat_run_step_output_data_path.sql` + `sql/ai_chat_run_step_message_id.sql`
+> 源文件:`sql/init/03_ai_chat.sql` + `sql/patches/ai_chat_run_step_output_data_path.sql` + `sql/patches/ai_chat_run_step_message_id.sql`
 
 `ai_chat_message` 是对话事实;`ai_chat_run_step` 是 UI 执行链投影,按 `(run_id, step_id)` 唯一。文本/推理 chunk 内存聚合后按检查点刷入。
 
@@ -419,7 +419,7 @@ erDiagram
 
 ### 6.8 `ai_chat_special_event` — 会话级 UI 产物
 
-> 源文件:`sql/init/03_ai_chat.sql` + `sql/ai_chat_special_event_version.sql`
+> 源文件:`sql/init/03_ai_chat.sql` + `sql/patches/ai_chat_special_event_version.sql`
 
 生命周期跟会话,不跟 Run。删会话时一并清。
 
@@ -470,7 +470,7 @@ erDiagram
 
 #### `ai_memory_extract_progress` — 提炼位点(MySQL 主库)
 
-> 源文件: `sql/init/12_ai_memory_extract_progress.sql` + 增量 `sql/ai_memory_extract_progress.sql`
+> 源文件: `sql/init/12_ai_memory_extract_progress.sql` + 增量 `sql/patches/ai_memory_extract_progress.sql`
 
 空闲会话兜底提炼(IdleSessionExtractScheduler)的扫描位点。压缩走 SUMMARY 行的 `summary_to_id` 当边界;兜底扫描没有压缩,需要一个独立位点记录「该会话提炼到哪条 message_id」,避免重复提炼同一段历史。**含失败退避**:连续失败的会话按 `base×2^(n-1)` 分钟退避、超过 `max-failures` 不再进候选,防止稳定失败的会话霸占候选名额(队头阻塞)。
 
@@ -492,7 +492,7 @@ erDiagram
 
 ### 7.1 `ai_tool` — 工具(内置 + MCP 统一表)
 
-> 源文件: `sql/ai_mcp_tool.sql:33-59` + `sql/ai_tool_policy.sql:4-15`(补 `max_calls_per_run` + `require_confirm`) + `sql/ai_remark.sql`(补 `remark`)
+> 源文件: `sql/patches/ai_mcp_tool.sql:33-59` + `sql/patches/ai_tool_policy.sql:4-15`(补 `max_calls_per_run` + `require_confirm`) + `sql/patches/ai_remark.sql`(补 `remark`)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -509,16 +509,16 @@ erDiagram
 | `input_schema` | text | NULL | JSON Schema,工具入参 |
 | `return_desc` | text | NULL | 返回值说明 |
 | `sort` | int(4) | default 0 | 显示顺序 |
-| **`max_calls_per_run`** | int(11) | NULL | **单次运行该工具最多调用次数**(空=不限制),`sql/ai_tool_policy.sql:4` |
-| **`require_confirm`** | char(1) | default '0' | **危险操作需人工确认**,`sql/ai_tool_policy.sql:5` |
+| **`max_calls_per_run`** | int(11) | NULL | **单次运行该工具最多调用次数**(空=不限制),`sql/patches/ai_tool_policy.sql:4` |
+| **`require_confirm`** | char(1) | default '0' | **危险操作需人工确认**,`sql/patches/ai_tool_policy.sql:5` |
 | `status` / `del_flag` / `audit` | — | — | 标准字段 |
-| `remark` | varchar(500) | NULL | 备注,`sql/ai_remark.sql:1` |
+| `remark` | varchar(500) | NULL | 备注,`sql/patches/ai_remark.sql:1` |
 
-**预置数据**:存量库 `sql/ai_tool_pi_workspace.sql` 把 `bash` 的 `require_confirm` 置 1(工具名已从 `runShell`/`deleteFile` 迁走)。新库 init 只建列,具体哪些工具要确认看同步后的 `ai_tool` 行。
+**预置数据**:存量库 `sql/patches/ai_tool_pi_workspace.sql` 把 `bash` 的 `require_confirm` 置 1(工具名已从 `runShell`/`deleteFile` 迁走)。新库 init 只建列,具体哪些工具要确认看同步后的 `ai_tool` 行。
 
 ### 7.2 `ai_mcp_server` — MCP Server 连接
 
-> 源文件: `sql/ai_mcp_tool.sql:6-26` + `sql/ai_mcp_demo.sql`(补 `endpoint NOT NULL`) + `sql/ai_mcp_server_refactor.sql`
+> 源文件: `sql/patches/ai_mcp_tool.sql:6-26` + `sql/patches/ai_mcp_demo.sql`(补 `endpoint NOT NULL`) + `sql/patches/ai_mcp_server_refactor.sql`
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -536,7 +536,7 @@ erDiagram
 
 ### 7.3 `ai_skill` — 技能提示词模板
 
-> 源文件: `sql/ai_skill.sql:6-23`
+> 源文件: `sql/patches/ai_skill.sql:6-23`
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -556,7 +556,7 @@ erDiagram
 
 ### 8.1 `ai_job` — 智能体定时任务
 
-> 源文件: `sql/ai_job.sql:46-95`
+> 源文件: `sql/patches/ai_job.sql:46-95`
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -593,7 +593,7 @@ erDiagram
 
 ### 8.2 `ai_job_log` — 触发日志(调度视角)
 
-> 源文件: `sql/ai_job.sql:111-132`
+> 源文件: `sql/patches/ai_job.sql:111-132`
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -614,7 +614,7 @@ erDiagram
 | `error_message` | text | NULL | 失败原因 |
 | `create_time` | datetime | NULL | 创建时间 |
 
-**为什么不能被 `ai_chat_run` 替代**(`sql/ai_job.sql:100-108`):
+**为什么不能被 `ai_chat_run` 替代**(`sql/patches/ai_job.sql:100-108`):
 1. 触发了但没能创建出 run 的情况(上一轮未结束、智能体被停用、misfire 放弃),run 表里没行
 2. run 是执行视角,本表是调度视角
 3. 开启重试后一次触发对应多个 run,需要父级串联
@@ -625,7 +625,7 @@ erDiagram
 
 ### 9.1 `ai_llm_call` — LLM 调用明细
 
-> 源文件: `sql/ai_llm_call.sql:22-50` + `sql/ai_llm_call_cache_tokens.sql`(补 `cache_hit_tokens` / `cache_miss_tokens`)
+> 源文件: `sql/patches/ai_llm_call.sql:22-50` + `sql/patches/ai_llm_call_cache_tokens.sql`(补 `cache_hit_tokens` / `cache_miss_tokens`)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -657,7 +657,7 @@ erDiagram
 
 ### 9.2 `ai_llm_call_cache_tokens` — 缓存命中明细(无独立表!)
 
-> 源文件: `sql/ai_llm_call_cache_tokens.sql`
+> 源文件: `sql/patches/ai_llm_call_cache_tokens.sql`
 
 **没有独立表**。文件命名误导 —— 实际是给 `ai_llm_call` 加了 `cache_hit_tokens` / `cache_miss_tokens` 两列。
 
@@ -667,7 +667,7 @@ erDiagram
 
 ### 10.1 `kb_knowledge` — 知识库
 
-> 源文件: `sql/kb_pg.sql:11-30` + `sql/kb_acl_v2.sql`(补 `owner_user_id` / `visibility` + 索引) + `sql/kb_phase1.sql:51-55`(补 embedding/chunk 配置) + `sql/kb_index_policy_v1.sql:38-48`(补三指针 + `index_state`)
+> 源文件: `sql/patches/kb_pg.sql:11-30` + `sql/patches/kb_acl_v2.sql`(补 `owner_user_id` / `visibility` + 索引) + `sql/patches/kb_phase1.sql:51-55`(补 embedding/chunk 配置) + `sql/patches/kb_index_policy_v1.sql:38-48`(补三指针 + `index_state`)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -680,7 +680,7 @@ erDiagram
 | `chunk_strategy` | varchar(20) | default 'P' | 分块策略(F 固定 / P 按段) |
 | `chunk_size` | int | default 800 | 分块目标 token 数 |
 | `chunk_overlap` | int | default 100 | 重叠 token 数 |
-| **`owner_user_id`** | bigint | NULL | **负责人用户 ID**(可转移),`sql/kb_acl_v2.sql:6` |
+| **`owner_user_id`** | bigint | NULL | **负责人用户 ID**(可转移),`sql/patches/kb_acl_v2.sql:6` |
 | **`visibility`** | varchar(20) | NULL | **可见范围** PRIVATE / MEMBERS / DEPT / ORG |
 | **`active_policy_version_id`** | bigint | NULL | **当前生效策略版本** |
 | **`desired_policy_version_id`** | bigint | NULL | 目标策略版本(升级中) |
@@ -692,7 +692,7 @@ erDiagram
 
 ### 10.2 `kb_document` — 文档
 
-> 源文件: `sql/kb_pg.sql:38-62` + `sql/kb_phase1.sql:7-21`(补摄入状态列 + 索引)
+> 源文件: `sql/patches/kb_pg.sql:38-62` + `sql/patches/kb_phase1.sql:7-21`(补摄入状态列 + 索引)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -718,7 +718,7 @@ erDiagram
 
 ### 10.3 `kb_chunk` — 分块(无向量)
 
-> 源文件: `sql/kb_pg.sql:70-89` + `sql/kb_phase1.sql:24-48`(初版,后被 PG 版覆盖)
+> 源文件: `sql/patches/kb_pg.sql:70-89` + `sql/patches/kb_phase1.sql:24-48`(初版,后被 PG 版覆盖)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -746,7 +746,7 @@ erDiagram
 
 ### 10.4 `kb_vector_{768,1024,1536,3072}` — 向量(按维度分表)
 
-> 源文件: `sql/kb_pg.sql:98-128`
+> 源文件: `sql/patches/kb_pg.sql:98-128`
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -762,7 +762,7 @@ erDiagram
 
 ### 10.5 `kb_acl_member` — 成员 ACL
 
-> 源文件: `sql/kb_acl_v2.sql:30-40`
+> 源文件: `sql/patches/kb_acl_v2.sql:30-40`
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -776,7 +776,7 @@ erDiagram
 
 ### 10.6 `kb_index_policy_version` / `kb_index_policy` / `kb_index_job` — 索引策略版本化
 
-> 源文件: `sql/kb_index_policy_v1.sql`
+> 源文件: `sql/patches/kb_index_policy_v1.sql`
 
 #### 10.6.1 `kb_index_policy_version` — 策略版本(不可变)
 
@@ -822,7 +822,7 @@ erDiagram
 
 #### 10.7.1 `kb_doc_graph` — 文档图谱状态
 
-> 源文件: `sql/kb_pg.sql:133-153`
+> 源文件: `sql/patches/kb_pg.sql:133-153`
 
 | 列名 | 类型 | 说明 |
 |------|------|------|
@@ -841,19 +841,19 @@ erDiagram
 
 #### 10.7.2 `kb_graph_run` — 图谱抽取运行
 
-> 源文件: `sql/kb_pg.sql:156-181`
+> 源文件: `sql/patches/kb_pg.sql:156-181`
 
 字段: `run_id` / `kb_id` / `doc_id` / `generation` / `source_content_hash` / `parser_version` / `chunk_params_hash` / `extractor_version` / `prompt_version` / `model_code` / `status` / `step` / `error_type` / `error_msg` / `entity_count` / `relation_count` / `evidence_count` / `extract_outcome` / `started_at` / `finished_at` / `create_time`。
 
 #### 10.7.3 `kb_graph_text_unit` — 图谱 TextUnit(与检索 LEAF 解耦)
 
-> 源文件: `sql/kb_pg.sql:184-206`
+> 源文件: `sql/patches/kb_pg.sql:184-206`
 
 字段: `text_unit_id` / `kb_id` / `doc_id` / `ordinal` / `content` / `heading_path` / `block_type` / `source_page_from/to` / `source_label` / `token_count` / `content_hash` / `parser_version` / `graph_unit_version` / `unit_params_hash` / `generation` / `run_id` / `create_time`。
 
 #### 10.7.4 `kb_graph_text_unit_chunk` — TextUnit↔Chunk 桥
 
-> 源文件: `sql/kb_pg.sql:208-213`
+> 源文件: `sql/patches/kb_pg.sql:208-213`
 
 | 列名 | 类型 | 约束 |
 |------|------|------|
@@ -862,13 +862,13 @@ erDiagram
 
 #### 10.7.5 `kb_graph_index` — 图索引/社区任务状态
 
-> 源文件: `sql/kb_pg.sql:229-249`
+> 源文件: `sql/patches/kb_pg.sql:229-249`
 
 字段: `kb_id`(PK) / `graph_version` / `previous_graph_version` / `status`(IDLE / RUNNING / ...) / `step` / `entity_count` / `relation_count` / `community_count` / `level_count` / `extractor_version` / `community_version` / `report_version` / `gds_available` / `gds_version` / `dirty_at` / `started_at` / `finished_at` / `error_type` / `error_msg`。
 
 #### 10.7.6 `kb_graph_community` — 层级社区节点(Leiden)
 
-> 源文件: `sql/kb_pg.sql:252-268`
+> 源文件: `sql/patches/kb_pg.sql:252-268`
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -882,7 +882,7 @@ erDiagram
 
 #### 10.7.7 `kb_graph_entity_community` — 实体→社区映射
 
-> 源文件: `sql/kb_pg.sql:270-281`
+> 源文件: `sql/patches/kb_pg.sql:270-281`
 
 | 列名 | 类型 | 约束 |
 |------|------|------|
@@ -893,7 +893,7 @@ erDiagram
 
 #### 10.7.8 `kb_graph_community_report` / `kb_graph_community_report_source` — 社区报告
 
-> 源文件: `sql/kb_pg.sql:284-310`
+> 源文件: `sql/patches/kb_pg.sql:284-310`
 
 `kb_graph_community_report` 字段: `report_id` / `kb_id` / `graph_version` / `level` / `community_id` / `title` / `summary` / `full_content` / `findings_json` / `source_count` / `token_count` / `model_code` / `prompt_version` / `content_hash` / `status` / `create_time`。
 
@@ -901,7 +901,7 @@ erDiagram
 
 #### 10.7.9 `kb_community_vector_{768,1024,1536,3072}` — 社区报告向量
 
-> 源文件: `sql/kb_pg.sql:313-345`
+> 源文件: `sql/patches/kb_pg.sql:313-345`
 
 | 列名 | 类型 | 说明 |
 |------|------|------|
@@ -913,7 +913,7 @@ erDiagram
 
 ### 10.8 `kb_llm_cache` — LLM 响应缓存
 
-> 源文件: `sql/kb_pg.sql:215-222`
+> 源文件: `sql/patches/kb_pg.sql:215-222`
 
 | 列名 | 类型 | 说明 |
 |------|------|------|
@@ -1009,7 +1009,7 @@ erDiagram
 3. **知识库(PG)**:`sql/init/09_kb_pg.sql`(先 `CREATE EXTENSION vector`,需 pgvector)
 4. **长期记忆**:`sql/init/10_ai_memory.sql`(MySQL 台账)→ `sql/init/11_mem_pg.sql`(PG 记忆向量)→ `sql/init/12_ai_memory_extract_progress.sql`(MySQL 提炼位点)
 5. **菜单与配置**(已并入 07/08,无需另跑);链路追踪 `ai_trace_span` 在 03 已建
-6. **运维清理**(按需):`sql/cleanup_orphan_stat.sql`、`sql/clean_kb_references_v1.sql` 等仍在 `sql/` 根目录;记忆提炼位点表若存量库在建表后才补失败退避列,需执行对应 ALTER(全新库 init 12 已含,无需另跑)
+6. **运维清理**(按需):`sql/patches/cleanup_orphan_stat.sql`、`sql/patches/clean_kb_references_v1.sql` 等仍在 `sql/` 根目录;记忆提炼位点表若存量库在建表后才补失败退避列,需执行对应 ALTER(全新库 init 12 已含,无需另跑)
 
 > ⚠️ 多份 sql 头部都有"本脚本只能执行一次"的提示,生产升级前用 `information_schema.columns` 查一下再跑。
 > 💡 基表 `ai_agent` / `ai_channel` / `ai_model` / `ai_model_channel` 的 CREATE TABLE 不在 `sql/` 目录下,只有 `ai_model_supply_refactor.sql` 等 ALTER 增量;请在首次部署时让应用启动一次触发 MyBatis schema 同步。

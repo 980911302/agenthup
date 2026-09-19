@@ -14,7 +14,7 @@
 --
 -- 文件正文不落库也不落盘,只在 S3 兼容存储里;本表存元数据 + object_key 指针。
 --
--- 全新环境初始化脚本;与 sql/ai_user_file.sql 内容一致(该文件是给已有环境的增量脚本)。
+-- 全新环境初始化脚本;与 sql/patches/ai_user_file.sql 内容一致(该文件是给已有环境的增量脚本)。
 -- ----------------------------
 
 create table if not exists ai_user_file (

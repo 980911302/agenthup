@@ -62,7 +62,7 @@ set -a && source .env && set +a
 
 ### 3. 初始化数据库
 
-新环境请按 [SQL 初始化说明](sql/init/README.md) 的顺序执行 MySQL 和 PostgreSQL 脚本。已有环境升级请使用 `sql/` 根目录下相应的增量脚本。
+新环境请按 [SQL 初始化说明](sql/init/README.md) 的顺序执行 MySQL 和 PostgreSQL 脚本。已有环境升级请使用 `sql/patches/` 下相应的增量脚本。
 
 ### 4. 启动后端
 

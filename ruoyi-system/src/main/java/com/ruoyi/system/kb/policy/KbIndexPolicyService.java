@@ -274,7 +274,7 @@ public class KbIndexPolicyService
         }
         catch (Exception e)
         {
-            throw new ServiceException("策略版本表未就绪，请执行 sql/kb_index_policy_v1.sql");
+            throw new ServiceException("策略版本表未就绪，请执行 sql/patches/kb_index_policy_v1.sql");
         }
     }
 

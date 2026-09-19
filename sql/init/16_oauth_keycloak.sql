@@ -2,7 +2,7 @@
 -- Keycloak / OIDC 外部账号绑定表(sys_user_oauth_account)
 --
 -- 启用 OAUTH_LOGIN_ENABLED 时必需;此前只存在于根目录增量脚本,按 README 建的新库一开 OAuth 就会报表不存在。
--- 来源:sql/oauth_keycloak.sql(本文件为其原样快照,内容保持一致;已有环境升级仍用根目录那份)
+-- 来源:sql/patches/oauth_keycloak.sql(本文件为其原样快照,内容保持一致;已有环境升级仍用 patches 那份)
 -- ============================================================
 
 -- Keycloak / OpenID Connect 外部账号绑定表

@@ -86,7 +86,7 @@ create table ai_skill (
 ) engine=innodb auto_increment=100 comment = '技能表';
 
 -- ============================================================================
--- 技能附件表(ai_skill_file):技能目录里的参考文件,详见 sql/ai_skill_file.sql
+-- 技能附件表(ai_skill_file):技能目录里的参考文件,详见 sql/patches/ai_skill_file.sql
 -- ============================================================================
 drop table if exists ai_skill_file;
 create table ai_skill_file (

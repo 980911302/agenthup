@@ -41,8 +41,8 @@ mvn test -pl ruoyi-system -am -Dtest=ToolBudgetTest -Dsurefire.failIfNoSpecified
 mvn test -pl ruoyi-system -am -Dtest=ContextCleanerTest#testTrimToolResults -Dsurefire.failIfNoSpecifiedTests=false
 
 # 前端
-cd ruoyi-ui && pnpm install && pnpm dev   # 开发
-pnpm build:prod                            # 构建
+cd ruoyi-ui && npm install && npm run dev   # 开发
+npm run build:prod                          # 构建
 
 # 官网落地页(website/,独立于主前端)
 cd website && npm install && npm run dev   # 开发,默认 :5173
@@ -58,7 +58,7 @@ npm run build                                # 构建,Chrome「加载已解压�
 # 生产 CI 走 Jenkinsfile(Docker 构建 + docker compose 部署)
 
 # 全新环境建库:按 sql/init/README.md 的顺序执行(MySQL 8 步 + PG 1 步)
-# 注意:sql/ 根目录散落的脚本多为 ALTER 增量,建新库请用 sql/init/
+# 注意:历史增量脚本已归档到 sql/patches/(分组清单见 sql/patches/README.md),建新库请用 sql/init/
 ```
 
 接口文档:Springdoc,`/swagger-ui.html`。前端 `ruoyi-ui/src/api/` 与 `ruoyi-ui/src/views/ai/` 按模块一一对应(agent/channel/chat/job/kb/mcpServer/model/skill/tool)。

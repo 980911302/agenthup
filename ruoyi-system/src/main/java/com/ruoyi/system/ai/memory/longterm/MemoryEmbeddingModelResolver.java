@@ -42,7 +42,7 @@ public class MemoryEmbeddingModelResolver
 {
     private static final Logger log = LoggerFactory.getLogger(MemoryEmbeddingModelResolver.class);
 
-    /** 知识库平台全局向量模型配置键(见 sql/kb_settings.sql) */
+    /** 知识库平台全局向量模型配置键(见 sql/patches/kb_settings.sql) */
     static final String KB_GLOBAL_EMBEDDING_KEY = "kb.default.embeddingModel";
 
     /** 与 AgentAssemblyCache / ToolPolicyService 同口径 */

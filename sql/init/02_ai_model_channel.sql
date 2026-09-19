@@ -68,7 +68,7 @@ create table ai_model_channel (
   weight        int(11)        default 100              comment '权重(用于多渠道负载均衡)',
   retry_count   int(11)        default 0                comment '失败重试次数(0=不重试)',
   status        char(1)        default '0'              comment '状态(0正常 1停用)',
-  -- 无 del_flag:供应绑定走物理删除(见 sql/ai_model_channel_drop_del_flag.sql)。
+  -- 无 del_flag:供应绑定走物理删除(见 sql/patches/ai_model_channel_drop_del_flag.sql)。
   -- 软删行会占着 uk_model_channel 的唯一键位,逼出一套「复活」逻辑,
   -- 还会让「界面只挂 1 个渠道、查库却是 2 行」,排查路由问题时极易误判。
   create_by     varchar(64)    default ''               comment '创建者',

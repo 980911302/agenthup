@@ -892,7 +892,7 @@ public class KbKnowledgeServiceImpl implements IKbKnowledgeService
         }
         if (kbAclMemberMapper == null)
         {
-            throw new ServiceException("ACL 表未就绪，请执行 sql/kb_acl_v2.sql");
+            throw new ServiceException("ACL 表未就绪，请执行 sql/patches/kb_acl_v2.sql");
         }
         Long ownerId = KbAccessPolicy.effectiveOwnerId(
             kbKnowledgeMapper.selectKbKnowledgeById(kbId));

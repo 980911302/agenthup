@@ -45,7 +45,7 @@ Keycloak 还可以作为身份代理：在 Realm 的 Identity Providers 中继�
 
 ## 3. 初始化应用数据与环境变量
 
-先执行 [oauth_keycloak.sql](../../sql/oauth_keycloak.sql)。随后为后端进程设置：
+先执行 [oauth_keycloak.sql](../../sql/patches/oauth_keycloak.sql)。随后为后端进程设置：
 
 ```bash
 export OAUTH_LOGIN_ENABLED=true
