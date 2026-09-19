@@ -97,10 +97,10 @@ GET /ai/job/nextFireTimes?cronExpression=0 0 9 * * ?&timezone=Asia/Shanghai
 
 | 关注点 | 路径 |
 |---|---|
-| 任务 REST | `ruoyi-admin/.../controller/ai/AiJobController.java` |
-| 日志 REST | `ruoyi-admin/.../controller/ai/AiJobLogController.java` |
-| 统计 REST | `ruoyi-admin/.../controller/ai/AiStatController.java` |
-| 任务调度 | `ruoyi-system/.../ai/job/AiJobDispatcher.java`(用户态 Job) |
-| 计量采集 | `ruoyi-system/.../ai/metering/LlmCallCollector.java`、`CacheUsageProbe.java` |
+| 任务 REST | `ruoyi/ruoyi-admin/.../controller/ai/AiJobController.java` |
+| 日志 REST | `ruoyi/ruoyi-admin/.../controller/ai/AiJobLogController.java` |
+| 统计 REST | `ruoyi/ruoyi-admin/.../controller/ai/AiStatController.java` |
+| 任务调度 | `ruoyi/ruoyi-system/.../ai/job/AiJobDispatcher.java`(用户态 Job) |
+| 计量采集 | `ruoyi/ruoyi-system/.../ai/metering/LlmCallCollector.java`、`CacheUsageProbe.java` |
 | 前端 API | `ruoyi-ui/src/api/ai/job.js`、`stat.js` |
 | 表结构 | `docs/AI业务表结构.md`(ai_job / ai_job_log / ai_llm_call / ai_llm_call_cache_tokens) |

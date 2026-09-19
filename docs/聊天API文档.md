@@ -169,12 +169,12 @@ WebSocket 协议为 JSON-RPC 2.0,方法:`chat.ping` / `chat.run.create` / `chat.
 
 | 关注点 | 路径 |
 |---|---|
-| Run REST | `ruoyi-admin/.../controller/ai/AiChatRunController.java` |
-| 会话 REST | `ruoyi-admin/.../controller/ai/AiChatSessionController.java` |
-| 辅助 REST | `ruoyi-admin/.../controller/ai/AiChatController.java` |
-| 工作区 REST | `ruoyi-admin/.../controller/ai/AiChatWorkspaceController.java` |
-| WS 票据 | `ruoyi-admin/.../controller/ai/AiChatWebSocketTicketController.java` |
-| Run 服务 | `ruoyi-system/.../ai/run/ChatRunService.java`、`ChatRunExecutor.java` |
-| 事件总线 | `ruoyi-system/.../ai/run/ChatRunEventBroker.java` |
-| WS 处理器 | `ruoyi-admin/.../websocket/chat/ChatJsonRpcWebSocketHandler.java` |
+| Run REST | `ruoyi/ruoyi-admin/.../controller/ai/AiChatRunController.java` |
+| 会话 REST | `ruoyi/ruoyi-admin/.../controller/ai/AiChatSessionController.java` |
+| 辅助 REST | `ruoyi/ruoyi-admin/.../controller/ai/AiChatController.java` |
+| 工作区 REST | `ruoyi/ruoyi-admin/.../controller/ai/AiChatWorkspaceController.java` |
+| WS 票据 | `ruoyi/ruoyi-admin/.../controller/ai/AiChatWebSocketTicketController.java` |
+| Run 服务 | `ruoyi/ruoyi-system/.../ai/run/ChatRunService.java`、`ChatRunExecutor.java` |
+| 事件总线 | `ruoyi/ruoyi-system/.../ai/run/ChatRunEventBroker.java` |
+| WS 处理器 | `ruoyi/ruoyi-admin/.../websocket/chat/ChatJsonRpcWebSocketHandler.java` |
 | 前端 API | `ruoyi-ui/src/api/ai/chat.js`、`session.js`、`workspace.js`、`chatRpc.js` |

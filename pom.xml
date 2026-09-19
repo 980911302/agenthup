@@ -248,19 +248,21 @@
     </dependencyManagement>
 
     <modules>
-        <module>agenthub-protocol</module>
-        <module>ai-contract</module>
-        <module>ai-runtime</module>
-        <module>ai-kb</module>
-        <module>ai-tool</module>
-        <module>ruoyi-admin</module>
-        <module>ruoyi-framework</module>
-        <module>ruoyi-system</module>
-        <module>ruoyi-quartz</module>
-        <module>ruoyi-generator</module>
-        <module>ruoyi-common</module>
-        <module>ruoyi-adapter</module>
-        <module>tool-mcp-server</module>
+        <!-- AI 平台层:协议与纯契约边界,不依赖 Spring 上下文与 RuoYi 实体 -->
+        <module>ai/agenthub-protocol</module>
+        <module>ai/ai-contract</module>
+        <module>ai/ai-runtime</module>
+        <module>ai/ai-kb</module>
+        <module>ai/ai-tool</module>
+        <module>ai/tool-mcp-server</module>
+        <!-- RuoYi 框架层与业务实现 -->
+        <module>ruoyi/ruoyi-admin</module>
+        <module>ruoyi/ruoyi-framework</module>
+        <module>ruoyi/ruoyi-system</module>
+        <module>ruoyi/ruoyi-quartz</module>
+        <module>ruoyi/ruoyi-generator</module>
+        <module>ruoyi/ruoyi-common</module>
+        <module>ruoyi/ruoyi-adapter</module>
     </modules>
     <packaging>pom</packaging>
 

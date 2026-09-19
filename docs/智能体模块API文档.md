@@ -24,7 +24,7 @@
 
 ## 2. REST API(管理面)
 
-前缀:`/ai/agent`,实现 `ruoyi-admin/.../controller/ai/AiAgentController.java`。
+前缀:`/ai/agent`,实现 `ruoyi/ruoyi-admin/.../controller/ai/AiAgentController.java`。
 
 ### 2.1 接口总览
 
@@ -187,7 +187,7 @@ ai_agent ──1:N── ai_agent_child(parent_agent_id, child_agent_id)
 
 ## 4. 服务层 API(`IAiAgentService`)
 
-`ruoyi-system/.../service/IAiAgentService.java`:
+`ruoyi/ruoyi-system/.../service/IAiAgentService.java`:
 
 | 方法 | 说明 |
 |---|---|
@@ -204,7 +204,7 @@ ai_agent ──1:N── ai_agent_child(parent_agent_id, child_agent_id)
 
 ## 5. 装配 SPI(`AgentContextFactory`)
 
-`ruoyi-system/.../ai/agent/AgentContextFactory.java`,`@Component`。对话运行时把 agent 配置装配成可执行产物,是"管理配置 → 运行能力"的桥梁。
+`ruoyi/ruoyi-system/.../ai/agent/AgentContextFactory.java`,`@Component`。对话运行时把 agent 配置装配成可执行产物,是"管理配置 → 运行能力"的桥梁。
 
 ### 5.1 入口方法
 
@@ -218,7 +218,7 @@ ai_agent ──1:N── ai_agent_child(parent_agent_id, child_agent_id)
 
 ### 5.2 装配产物 `AgentContext`(record)
 
-`ruoyi-system/.../ai/agent/AgentContext.java`:
+`ruoyi/ruoyi-system/.../ai/agent/AgentContext.java`:
 
 | 字段 | 说明 |
 |---|---|
@@ -352,13 +352,13 @@ flowchart TD
 
 | 关注点 | 路径 |
 |---|---|
-| REST 入口 | `ruoyi-admin/.../controller/ai/AiAgentController.java` |
-| 服务层 | `ruoyi-system/.../service/IAiAgentService.java` + `impl/AiAgentServiceImpl.java` |
-| 数据模型 | `ruoyi-system/.../domain/AiAgent.java`、`AiAgentChild.java` |
-| 装配核心 | `ruoyi-system/.../ai/agent/AgentContextFactory.java` |
-| 装配产物 | `ruoyi-system/.../ai/agent/AgentContext.java` |
-| 子智能体工具 | `ruoyi-system/.../ai/agent/SubAgentToolCallback.java` |
-| 深度/环路保护 | `ruoyi-system/.../ai/agent/AgentCallDepth.java` |
+| REST 入口 | `ruoyi/ruoyi-admin/.../controller/ai/AiAgentController.java` |
+| 服务层 | `ruoyi/ruoyi-system/.../service/IAiAgentService.java` + `impl/AiAgentServiceImpl.java` |
+| 数据模型 | `ruoyi/ruoyi-system/.../domain/AiAgent.java`、`AiAgentChild.java` |
+| 装配核心 | `ruoyi/ruoyi-system/.../ai/agent/AgentContextFactory.java` |
+| 装配产物 | `ruoyi/ruoyi-system/.../ai/agent/AgentContext.java` |
+| 子智能体工具 | `ruoyi/ruoyi-system/.../ai/agent/SubAgentToolCallback.java` |
+| 深度/环路保护 | `ruoyi/ruoyi-system/.../ai/agent/AgentCallDepth.java` |
 | 前端 API 封装 | `ruoyi-ui/src/api/ai/agent.js` |
 | 前端页面 | `ruoyi-ui/src/views/ai/agent/` |
 | 表结构 | `docs/AI业务表结构.md`(ai_agent / ai_agent_skill / ai_agent_tool / ai_agent_child) |

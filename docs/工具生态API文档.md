@@ -146,13 +146,13 @@ Content-Type: application/json
 
 | 关注点 | 路径 |
 |---|---|
-| 工具 REST | `ruoyi-admin/.../controller/ai/AiToolController.java` |
-| MCP REST | `ruoyi-admin/.../controller/ai/AiMcpServerController.java` |
-| 技能 REST | `ruoyi-admin/.../controller/ai/AiSkillController.java` |
-| 工具注册表 | `ruoyi-system/.../tool/ToolCallbackRegistry.java`(按 toolCode 取回调) |
-| 工具同步 | `ruoyi-system/.../tool/ToolSyncService.java` |
-| MCP 建连 | `ruoyi-system/.../tool/DynamicMcpService.java` |
-| 连接保活 | `ruoyi-system/.../tool/McpHealthChecker.java`(`start/refreshAll/stop/snapshot`) |
-| 工具装饰器 | `ruoyi-system/.../tool/RecordingToolCallback.java` |
+| 工具 REST | `ruoyi/ruoyi-admin/.../controller/ai/AiToolController.java` |
+| MCP REST | `ruoyi/ruoyi-admin/.../controller/ai/AiMcpServerController.java` |
+| 技能 REST | `ruoyi/ruoyi-admin/.../controller/ai/AiSkillController.java` |
+| 工具注册表 | `ruoyi/ruoyi-system/.../tool/ToolCallbackRegistry.java`(按 toolCode 取回调) |
+| 工具同步 | `ruoyi/ruoyi-system/.../tool/ToolSyncService.java` |
+| MCP 建连 | `ruoyi/ruoyi-system/.../tool/DynamicMcpService.java` |
+| 连接保活 | `ruoyi/ruoyi-system/.../tool/McpHealthChecker.java`(`start/refreshAll/stop/snapshot`) |
+| 工具装饰器 | `ruoyi/ruoyi-system/.../tool/RecordingToolCallback.java` |
 | 前端 API | `ruoyi-ui/src/api/ai/tool.js`、`mcpServer.js`、`skill.js` |
 | 表结构 | `docs/AI业务表结构.md`(ai_tool / ai_mcp_server / ai_skill;`ai_tool_policy.sql` 是给 `ai_tool` 加策略列的 ALTER,不是独立表)|

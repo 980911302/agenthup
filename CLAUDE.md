@@ -18,7 +18,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **三端前端已收敛为「薄壳 + 两个私有包」**:聊天协议层 `@agenthub-cloud/chat`(WS JSON-RPC 传输/Run 状态机/渠道工具协议/chat REST)、聊天 UI 原子层 `@agenthub-cloud/ui`(聊天表面/会话/工作区组件/设计令牌),均为 GitHub Packages 私有包(装配读用户级 ~/.npmrc 的 read:packages token,CI 用 `PACKAGES_READ_TOKEN` secret)。三端只剩:页面壳 + `src/lib/{chatClient,uiKit}.js` 装配(桥注入)+ 端特有组件(desktop 的 SettingsModal/KbPanel/GraphViewer 等、ruoyi 的 WorkspacePanel/WorkspacePreviewDialog)。**协议/UI 变更改包发版,不要在端内重写**;包源码仓 `agenthub-chat-sdk`/`agenthub-ui`(同组织),UI 差异取舍记录在 agenthub-ui `docs/divergence-log.md`;宿主令牌副本(desktop/extension/ruoyi 各自的 ai-tokens.scss)以库内 tokens 为权威源。
 - 官网落地页:`website/`(React 19 + Vite 8 + TypeScript,Framer Motion / Lucide / Three.js,独立于 Maven 与主前端)
 - 主库 MySQL 8(`ai_*` + `sys_*`);知识库 PostgreSQL 14+ + pgvector(`kb_*` + 长期记忆 `mem_vector_*`);Redis(Run 事件总线 / 缓存);文件系统(`./agent-java/ai/` 工作区与上下文);S3 兼容对象存储(个人文件 `ai_user_file`,可选,默认关闭)
-- 数据库双源见 `ruoyi-admin/src/main/resources/application-druid.yml`;AI 配置集中在 `application-ai.yml`(由 `application.yml` 经 `spring.config.import` 无条件引入)
+- 数据库双源见 `ruoyi/ruoyi-admin/src/main/resources/application-druid.yml`;AI 配置集中在 `application-ai.yml`(由 `application.yml` 经 `spring.config.import` 无条件引入)
 
 ## 常用命令
 
@@ -30,15 +30,15 @@ mvn clean package -DskipTests
 # 前置:MySQL + PostgreSQL(pgvector) + Redis 已就绪
 
 # 测试(AI 相关单测都在 ruoyi-system)
-# -am 必须带:测试代码引用了 ruoyi-common/ruoyi-framework 的类(EncryptUtils、
+# -am 必须带:测试代码引用了 ruoyi/ruoyi-common/ruoyi-framework 的类(EncryptUtils、
 # DataSourceScope、DynamicDataSourceContextHolder),不带则用本地仓库里的旧 jar,
 # 测试编译期报「找不到符号」
-mvn test -pl ruoyi-system -am
+mvn test -pl ruoyi/ruoyi-system -am
 # 单个测试类 / 单个方法
 # -am 会一并带上兄弟模块,它们没有匹配的测试,须关掉「没匹配就失败」
 # (注意是 -Dsurefire.failIfNoSpecifiedTests,不是 -DfailIfNoSpecifiedTests)
-mvn test -pl ruoyi-system -am -Dtest=ToolBudgetTest -Dsurefire.failIfNoSpecifiedTests=false
-mvn test -pl ruoyi-system -am -Dtest=ContextCleanerTest#testTrimToolResults -Dsurefire.failIfNoSpecifiedTests=false
+mvn test -pl ruoyi/ruoyi-system -am -Dtest=ToolBudgetTest -Dsurefire.failIfNoSpecifiedTests=false
+mvn test -pl ruoyi/ruoyi-system -am -Dtest=ContextCleanerTest#testTrimToolResults -Dsurefire.failIfNoSpecifiedTests=false
 
 # 前端
 cd ruoyi-ui && npm install && npm run dev   # 开发
@@ -65,7 +65,7 @@ npm run build                                # 构建,Chrome「加载已解压�
 
 ## 代码架构(需读多文件才能看懂的"大图")
 
-Maven 多模块,分层:
+Maven 多模块(模块分置 `ai/` 与 `ruoyi/` 两组目录),分层:
 
 - **ruoyi-admin**:接入层。`web/controller/ai/*`(REST,含 AiChatRunController 等)、`web/websocket/chat/*`(JSON-RPC WebSocket `/ws/ai/chat`)、`web/core/config/SwaggerConfig` 等。
 - **ruoyi-system**:AI 域核心,**绝大部分 AI 逻辑在这里**,三个包:

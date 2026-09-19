@@ -155,11 +155,11 @@ Content-Type: application/json
 
 | 关注点 | 路径 |
 |---|---|
-| 渠道 REST | `ruoyi-admin/.../controller/ai/AiChannelController.java` |
-| 模型 REST | `ruoyi-admin/.../controller/ai/AiModelController.java` |
-| 供应服务 | `ruoyi-system/.../service/impl/AiModelSupplyServiceImpl.java` |
-| 渠道服务 | `ruoyi-system/.../service/impl/AiChannelServiceImpl.java` |
-| 上游探测 | `ruoyi-system/.../ai/UpstreamModelClient.java` |
-| 模型工厂 | `ruoyi-system/.../ai/ChatModelFactory.java`(事件订阅清缓存) |
+| 渠道 REST | `ruoyi/ruoyi-admin/.../controller/ai/AiChannelController.java` |
+| 模型 REST | `ruoyi/ruoyi-admin/.../controller/ai/AiModelController.java` |
+| 供应服务 | `ruoyi/ruoyi-system/.../service/impl/AiModelSupplyServiceImpl.java` |
+| 渠道服务 | `ruoyi/ruoyi-system/.../service/impl/AiChannelServiceImpl.java` |
+| 上游探测 | `ruoyi/ruoyi-system/.../ai/UpstreamModelClient.java` |
+| 模型工厂 | `ruoyi/ruoyi-system/.../ai/ChatModelFactory.java`(事件订阅清缓存) |
 | 前端 API | `ruoyi-ui/src/api/ai/model.js`、`channel.js` |
 | 表结构 | `docs/AI业务表结构.md`(ai_channel / ai_model / ai_model_channel) |

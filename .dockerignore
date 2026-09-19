@@ -13,12 +13,12 @@
 *.iws
 *.ipr
 
-# 其他模块的 target(保留 ruoyi-admin/target 给后端用)
-ruoyi-common/target
-ruoyi-framework/target
-ruoyi-generator/target
-ruoyi-quartz/target
-ruoyi-system/target
+# 其他模块的 target(保留 ruoyi/ruoyi-admin/target 给后端用)
+ruoyi/ruoyi-common/target
+ruoyi/ruoyi-framework/target
+ruoyi/ruoyi-generator/target
+ruoyi/ruoyi-quartz/target
+ruoyi/ruoyi-system/target
 
 # 前端不要打进后端镜像
 ruoyi-ui/node_modules

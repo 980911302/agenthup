@@ -197,11 +197,11 @@ flowchart LR
 
 | 关注点 | 路径 |
 |---|---|
-| 知识库 REST | `ruoyi-admin/.../controller/ai/KbKnowledgeController.java` |
-| 文档 REST | `ruoyi-admin/.../controller/ai/KbDocumentController.java` |
-| 访问控制 | `ruoyi-system/.../kb/access/KbAuthorizationService.java`、`KbAccessAction.java` |
-| 检索服务 | `ruoyi-system/.../kb/search/KbSearchService.java` |
-| 文档服务 | `ruoyi-system/.../kb/parser/`(解析)+ `service/KbDocumentService` |
-| 索引策略 | `ruoyi-system/.../kb/`(KbIndexPolicyService) |
+| 知识库 REST | `ruoyi/ruoyi-admin/.../controller/ai/KbKnowledgeController.java` |
+| 文档 REST | `ruoyi/ruoyi-admin/.../controller/ai/KbDocumentController.java` |
+| 访问控制 | `ruoyi/ruoyi-system/.../kb/access/KbAuthorizationService.java`、`KbAccessAction.java` |
+| 检索服务 | `ruoyi/ruoyi-system/.../kb/search/KbSearchService.java` |
+| 文档服务 | `ruoyi/ruoyi-system/.../kb/parser/`(解析)+ `service/KbDocumentService` |
+| 索引策略 | `ruoyi/ruoyi-system/.../kb/`(KbIndexPolicyService) |
 | 前端 API | `ruoyi-ui/src/api/ai/kb.js` |
 | 表结构 | `docs/AI业务表结构.md`(kb_knowledge / kb_document / kb_chunk / kb_vector_* / kb_acl_*) |

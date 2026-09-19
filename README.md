@@ -17,13 +17,13 @@ AgentHub 是一个面向团队与个人的通用智能体平台。它提供模�
 
 | 路径 | 说明 |
 | --- | --- |
-| `ruoyi-admin` | Spring Boot 服务入口与 Web API |
+| `ruoyi/ruoyi-admin` | Spring Boot 服务入口与 Web API |
 | `ruoyi-ui` | Vue 3 + Vite Web 客户端 |
-| `ruoyi-system` | AI 会话、知识库、工具、记忆等领域实现 |
-| `ruoyi-framework` | 安全、认证、缓存与框架配置 |
-| `ruoyi-adapter` | 存储、模型及基础设施适配层 |
-| `ai-contract` / `ai-runtime` / `ai-kb` / `ai-tool` | AI 领域契约、运行时、知识库与工具模块 |
-| `tool-mcp-server` | 可独立部署的 MCP 工具执行服务 |
+| `ruoyi/ruoyi-system` | AI 会话、知识库、工具、记忆等领域实现 |
+| `ruoyi/ruoyi-framework` | 安全、认证、缓存与框架配置 |
+| `ruoyi/ruoyi-adapter` | 存储、模型及基础设施适配层 |
+| `ai/ai-contract` / `ai/ai-runtime` / `ai/ai-kb` / `ai/ai-tool` | AI 领域契约、运行时、知识库与工具模块 |
+| `ai/tool-mcp-server` | 可独立部署的 MCP 工具执行服务 |
 | `sql/init` | 全新环境的数据库初始化脚本 |
 | `desktop` / `extension` | 桌面端与浏览器扩展客户端 |
 
@@ -58,7 +58,7 @@ set -a && source .env && set +a
 | Neo4j | `NEO4J_USERNAME`、`NEO4J_PASSWORD` |
 | Druid 控制台 | `DRUID_LOGIN_USERNAME`、`DRUID_LOGIN_PASSWORD` |
 
-数据库地址、端口和运行时目录等非机密配置位于 `ruoyi-admin/src/main/resources/application*.yml`，请按部署环境调整。对象存储和 OAuth 如需启用，也应使用配置文件中已有的环境变量。
+数据库地址、端口和运行时目录等非机密配置位于 `ruoyi/ruoyi-admin/src/main/resources/application*.yml`，请按部署环境调整。对象存储和 OAuth 如需启用，也应使用配置文件中已有的环境变量。
 
 ### 3. 初始化数据库
 
@@ -67,8 +67,8 @@ set -a && source .env && set +a
 ### 4. 启动后端
 
 ```bash
-mvn -pl ruoyi-admin -am package -DskipTests
-java -jar ruoyi-admin/target/ruoyi-admin.jar
+mvn -pl ruoyi/ruoyi-admin -am package -DskipTests
+java -jar ruoyi/ruoyi-admin/target/ruoyi-admin.jar
 ```
 
 默认服务端口为 `8080`。OpenAPI 文档默认位于 `/swagger-ui.html`。
@@ -87,7 +87,7 @@ npm run dev
 
 ```bash
 # 编译后端及依赖模块
-mvn -pl ruoyi-admin -am -DskipTests compile
+mvn -pl ruoyi/ruoyi-admin -am -DskipTests compile
 
 # 构建 Web 客户端
 cd ruoyi-ui && npm run build:prod

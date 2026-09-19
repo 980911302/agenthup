@@ -1,7 +1,7 @@
 # AI 业务表结构
 
 > agent-java 涉及 AI 的全部数据库表说明(MySQL + PostgreSQL 双库),按业务模块组织。
-> 字段信息综合自: `sql/*.sql`(建表 DDL + 注释)、`ruoyi-system/src/main/resources/mapper/system/*Mapper.xml`(resultMap)、`ruoyi-system/src/main/java/com/ruoyi/system/domain/*.java`(domain 字段)。
+> 字段信息综合自: `sql/*.sql`(建表 DDL + 注释)、`ruoyi/ruoyi-system/src/main/resources/mapper/system/*Mapper.xml`(resultMap)、`ruoyi/ruoyi-system/src/main/java/com/ruoyi/system/domain/*.java`(domain 字段)。
 > 不含 RuoYi 原生表(`sys_*` / `gen_*` / `qrtz_*`)。
 
 ---
@@ -13,7 +13,7 @@
 | `agent-java`(MySQL 8) | InnoDB | 业务数据 + AI 业务表 + RuoYi 原生表 | 24 张 `ai_*`(含关联表与 `run_step` / `special_event` / `upstream_model` / `ai_memory` / `ai_memory_extract_progress`) |
 | `agent_kb`(PostgreSQL 14+ pgvector) | pgvector | 知识库 + 向量 + 图谱 + 长期记忆向量 | 26 张 kb_*(含 4 份知识库向量分表 + 4 份社区向量分表)+ 4 张 `mem_vector_*`(记忆向量分表)|
 
-> 配置见 `ruoyi-admin/src/main/resources/application-druid.yml`(MySQL + PG 双数据源)。
+> 配置见 `ruoyi/ruoyi-admin/src/main/resources/application-druid.yml`(MySQL + PG 双数据源)。
 
 ---
 
@@ -149,7 +149,7 @@ erDiagram
 ### 4.1 `ai_agent` — 智能体配置
 
 > 存储位置: MySQL
-> 源文件: `ruoyi-system/src/main/resources/mapper/system/AiAgentMapper.xml` + domain `AiAgent.java` + `sql/patches/ai_agent_appearance.sql` + `sql/patches/ai_agent_image_model.sql` + `sql/patches/ai_agent_video_model.sql`(补列)
+> 源文件: `ruoyi/ruoyi-system/src/main/resources/mapper/system/AiAgentMapper.xml` + domain `AiAgent.java` + `sql/patches/ai_agent_appearance.sql` + `sql/patches/ai_agent_image_model.sql` + `sql/patches/ai_agent_video_model.sql`(补列)
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
@@ -185,7 +185,7 @@ erDiagram
 
 ### 5.1 `ai_channel` — 渠道
 
-> 源文件: `ruoyi-system/src/main/resources/mapper/system/AiChannelMapper.xml`
+> 源文件: `ruoyi/ruoyi-system/src/main/resources/mapper/system/AiChannelMapper.xml`
 
 | 列名 | 类型 | 约束 | 说明 |
 |------|------|------|------|
