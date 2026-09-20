@@ -215,7 +215,7 @@ public class AgentContextFactory
         // 请求前缀逐轮分叉,从技能指引段往后(剩余 system 段 + 全部历史 + 整个 tools 数组)
         // 全部落空,理由同 buildEnvSection 的注释。@ 的技能改由 ChatTurnRunner 注入当轮
         // user 消息(见 buildTurnSkillSection),只影响当轮尾部。
-        String systemPrompt = buildSystemPrompt(agent, agent.getSkillIds());
+        String systemPrompt = buildSystemPrompt(agent, agent.getSkillIds(), withMemory ? overrides : null);
 
         // owner 归属:顶层 agent(withMemory=true)的工具/子 agent 在顶层,owner=null;
         // 子 agent(withMemory=false)的内部事件优先归属调用实例 invId(同一 agent 一轮
@@ -723,7 +723,7 @@ public class AgentContextFactory
      * 拼装系统提示词(§6.5):角色(G1)+ 技能指引 + 协作说明。
      * <p>拼接顺序与分隔符固定,计量侧拆段估算依赖此结构,勿改文案。
      */
-    private String buildSystemPrompt(AiAgent agent, Long[] skillIds)
+    String buildSystemPrompt(AiAgent agent, Long[] skillIds, AgentRunOverrides overrides)
     {
         StringBuilder sb = new StringBuilder();
         sb.append(buildRoleSection(agent));
@@ -741,6 +741,11 @@ public class AgentContextFactory
         if (StringUtils.hasText(workspace))
         {
             sb.append("\n\n").append(workspace);
+        }
+        String channel = buildChannelToolsSection(overrides);
+        if (StringUtils.hasText(channel))
+        {
+            sb.append("\n\n").append(channel);
         }
         String env = buildEnvSection();
         if (StringUtils.hasText(env))
@@ -791,6 +796,32 @@ public class AgentContextFactory
             }
         }
         return com.ruoyi.system.tool.WorkspaceToolsPrompt.buildSection(codes);
+    }
+
+    /**
+     * 浏览器插件能力声明。**只依赖会话声明的客户端工具清单**:同一会话内恒定
+     * (声明走 capabilitiesVersion 幂等,清单真变了 tools 数组本来也要变),
+     * 扩展端各会话清单一致、前缀照常共享;desktop 等未声明端返回空、整段不渲染。
+     *
+     * <p>没有这段,模型会按提示词自述能力 —— 实测新会话首轮回答「我当前没有连接到
+     * 你的浏览器插件」,而指纹日志 tools[30] 里 23 个网页工具明明都装配了。放在
+     * env 段之前,env 保持 system prompt 末尾的静态段(KV-cache 口径)不变。
+     */
+    String buildChannelToolsSection(AgentRunOverrides overrides)
+    {
+        List<com.ruoyi.system.tool.channel.ChannelToolDef> defs =
+                overrides != null ? overrides.clientTools() : null;
+        if (defs == null || defs.isEmpty())
+        {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder("## 浏览器插件\n");
+        sb.append("当前会话已连接用户的浏览器插件，下面的网页工具可直接读取并操作用户正在浏览的页面：\n");
+        for (com.ruoyi.system.tool.channel.ChannelToolDef def : defs)
+        {
+            sb.append("- ").append(def.name()).append('\n');
+        }
+        return sb.toString();
     }
 
     /** 按 runId 取用户原话,给子智能体分辨「用户说了什么」与「上级交办」。 */
