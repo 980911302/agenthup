@@ -60,6 +60,10 @@ public class AiAppController extends BaseController
      *
      * <p>响应统一带 {@code Content-Security-Policy: sandbox}:即使预览地址被直接打开
      * (不在宿主 iframe 里)也会运行在不透明源,拿不到平台会话与存储。
+     *
+     * <p>响应同时放行 CORS:沙箱文档是不透明源,Vite 产物的
+     * {@code <script type="module" crossorigin>} 与 CSS/字体都按跨域加载,
+     * 不放行会被浏览器拦截、页面白屏(资源就是应用自己的文件,放行无害)。
      */
     @GetMapping("/preview/{ticket}/{*path}")
     public void preview(@PathVariable String ticket, @PathVariable String path, HttpServletResponse response)
@@ -70,6 +74,7 @@ public class AiAppController extends BaseController
         response.setContentType(file.contentType());
         response.setContentLengthLong(file.sizeBytes());
         response.setHeader("Cache-Control", "no-cache");
+        response.setHeader("Access-Control-Allow-Origin", "*");
         response.setHeader("Content-Security-Policy",
                 "sandbox allow-scripts allow-forms allow-popups allow-downloads");
         response.setHeader("X-Content-Type-Options", "nosniff");
