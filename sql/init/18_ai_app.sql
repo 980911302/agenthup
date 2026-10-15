@@ -1,11 +1,16 @@
 -- ----------------------------
--- 应用表(ai_app)
+-- 应用(ai_app + 「我的应用」菜单)
 --
--- 全新环境初始化脚本;与 sql/patches/ai_app.sql 内容一致(该文件是给已有环境的增量脚本)。
+-- 全新环境初始化脚本;与下面两个增量脚本等价,合并本文件是为了遵循
+-- sql/init/README.md 注意事项 5:
+--   sql/patches/ai_app.sql       表结构
+--   sql/patches/ai_app_menu.sql  菜单 2160-2161
 --
 -- 「应用」= 生成软件的实体:一个会话或项目至多绑定一个应用。
 -- 会话挂在项目下时绑项目(项目内所有会话共享该应用与工作区),否则绑会话本身。
 -- 应用由工具在对话中按需自动创建(见 docs/应用模块.md)。
+--
+-- 执行前置:14_ai_menu_regroup.sql(创建 2100「应用」分组)。
 -- ----------------------------
 
 drop table if exists ai_app;
@@ -30,3 +35,21 @@ create table ai_app (
   unique key uk_ai_app_project (project_id),
   key idx_ai_app_owner (owner_user_id)
 ) engine=innodb auto_increment=100 comment = '应用表(生成软件的实体,一个会话/项目至多一个)';
+
+-- 2. 「我的应用」菜单与权限(挂在 2100「应用」下,仅授权管理员角色;可重复执行)
+DELETE FROM sys_role_menu WHERE menu_id IN (2160, 2161);
+DELETE FROM sys_menu WHERE menu_id IN (2160, 2161);
+
+INSERT INTO sys_menu
+  (menu_id, menu_name, parent_id, order_num, path, component, route_name, is_frame, is_cache,
+   menu_type, visible, status, perms, icon, create_by, create_time, remark)
+VALUES
+  (2160, '我的应用', 2100, 11, 'mine', 'ai/app/index', 'AiApp', 1, 0,
+   'C', '0', '0', 'ai:app:list', 'table', 'admin', sysdate(),
+   '列出自己创建的应用并打开预览'),
+  (2161, '应用查询', 2160, 1, '#', '', '', 1, 0,
+   'F', '0', '0', 'ai:app:query', '#', 'admin', sysdate(), '');
+
+INSERT IGNORE INTO sys_role_menu (role_id, menu_id) VALUES
+  (1, 2160), (1, 2161);
+

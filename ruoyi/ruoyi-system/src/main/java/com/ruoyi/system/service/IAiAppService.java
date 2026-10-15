@@ -1,6 +1,8 @@
 package com.ruoyi.system.service;
 
-import com.ruoyi.system.ai.app.AiAppDataContext;
+import java.util.List;
+
+import com.ruoyi.system.ai.app.AiAppOpenResult;
 import com.ruoyi.system.domain.AiApp;
 
 /**
@@ -29,11 +31,14 @@ public interface IAiAppService
     /** 按 ID 查未删应用,无则返回 null */
     AiApp selectAiAppById(Long appId);
 
+    /** 我的应用列表(强制归属当前用户;名称模糊查询) */
+    List<AiApp> selectMyAppList(Long userId, AiApp query);
+
     /**
-     * 为应用签发数据访问上下文(令牌 + apiBase + profile),由宿主(平台前端)转发给应用。
+     * 「打开应用」:签发数据令牌与预览票据,返回宿主渲染 iframe 与注入上下文所需的全部信息
+     * (令牌/apiBase/profile/入口路径)。仅应用属主可打开。
      *
-     * <p>仅应用属主可签发;令牌有效期短,过期由宿主重新获取。应用侧据此直连数据面
-     * (PostgREST),契约与 SDK 见 docs/应用模块.md。
+     * <p>入口路径里的预览票据有效期 10 分钟、可重复使用(页面 + 子资源共用),到期后重新调用本方法换新。
      */
-    AiAppDataContext issueDataContext(Long appId, Long userId);
+    AiAppOpenResult openApp(Long appId, Long userId);
 }

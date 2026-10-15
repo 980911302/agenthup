@@ -123,6 +123,10 @@ public class SecurityConfig
                 requests.requestMatchers("/login", "/register", "/captchaImage", "/oauth2/**", "/login/oauth2/**").permitAll()
                     // WebSocket 握手使用短时一次性票据认证，浏览器原生 WebSocket 无法设置 Authorization 头
                     .requestMatchers("/ws/ai/chat").permitAll()
+                    // 应用预览静态资源：浏览器 iframe 加载页面与子资源无法带 Authorization 头，
+                    // 凭证是 URL 里的短时票据（10 分钟、绑定单个应用，校验在 AiAppPreviewService）；
+                    // 响应带 CSP sandbox，即使被直接打开也在不透明源里运行
+                    .requestMatchers("/ai/app/preview/**").permitAll()
                     // 知识库上传目录禁止静态匿名访问（须在 /profile/** permitAll 之前；下载走受控 API）
                     .requestMatchers("/profile/upload/kb/**").denyAll()
                     // 静态资源，可匿名访问

@@ -1,5 +1,7 @@
 package com.ruoyi.system.mapper;
 
+import java.util.List;
+
 import com.ruoyi.system.domain.AiApp;
 
 /**
@@ -17,6 +19,9 @@ public interface AiAppMapper
 
     /** 按绑定的项目查(会话挂项目时,项目内共享) */
     AiApp selectAiAppByProjectId(Long projectId);
+
+    /** 列表查询(按归属用户;名称模糊;调用方强制 owner 条件) */
+    List<AiApp> selectAiAppList(AiApp query);
 
     /** 新增(useGeneratedKeys 回填 appId) */
     int insertAiApp(AiApp app);

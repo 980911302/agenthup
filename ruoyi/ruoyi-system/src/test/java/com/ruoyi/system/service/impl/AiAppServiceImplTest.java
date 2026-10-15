@@ -31,7 +31,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.ruoyi.common.exception.ServiceException;
-import com.ruoyi.system.ai.app.AiAppDataContext;
+import com.ruoyi.system.ai.app.AiAppOpenResult;
+import com.ruoyi.system.ai.app.AiAppPreviewService;
 import com.ruoyi.system.ai.appdata.AppDataProperties;
 import com.ruoyi.system.ai.appdata.AppDataService;
 import com.ruoyi.system.ai.appdata.AppDataToken;
@@ -60,6 +61,7 @@ class AiAppServiceImplTest
     private IAiAppTemplateService templateService;
     private AppDataService appDataService;
     private AppDataProperties appDataProperties;
+    private AiAppPreviewService aiAppPreviewService;
     private WorkspaceScopeService workspaceScopeService;
     private AiAppServiceImpl service;
 
@@ -73,6 +75,7 @@ class AiAppServiceImplTest
         appDataService = mock(AppDataService.class);
         appDataProperties = new AppDataProperties();
         appDataProperties.setPublicUrl("/app-data");
+        aiAppPreviewService = mock(AiAppPreviewService.class);
         workspaceScopeService = mock(WorkspaceScopeService.class);
 
         service = new AiAppServiceImpl();
@@ -81,6 +84,7 @@ class AiAppServiceImplTest
         ReflectionTestUtils.setField(service, "aiAppTemplateService", templateService);
         ReflectionTestUtils.setField(service, "appDataService", appDataService);
         ReflectionTestUtils.setField(service, "appDataProperties", appDataProperties);
+        ReflectionTestUtils.setField(service, "aiAppPreviewService", aiAppPreviewService);
         ReflectionTestUtils.setField(service, "workspaceScopeService", workspaceScopeService);
         ReflectionTestUtils.setField(service, "aiToolProperties", new AiToolProperties());
     }
@@ -222,41 +226,59 @@ class AiAppServiceImplTest
     }
 
     @Test
-    void issuesDataContextForOwner()
+    void openAppReturnsTokenAndEntryPathForOwner()
     {
         AiApp bound = app(5L);
         bound.setOwnerUserId(USER_ID);
         bound.setAppName("考勤系统");
         when(appMapper.selectAiAppById(5L)).thenReturn(bound);
         when(appDataService.mintToken(5L, USER_ID, null)).thenReturn(new AppDataToken("jwt-token", 1790000000L));
+        when(aiAppPreviewService.issueTicket(5L, USER_ID)).thenReturn("0123456789abcdef0123456789abcdef");
 
-        AiAppDataContext context = service.issueDataContext(5L, USER_ID);
+        AiAppOpenResult result = service.openApp(5L, USER_ID);
 
-        assertEquals(5L, context.appId());
-        assertEquals("考勤系统", context.appName());
-        assertEquals("jwt-token", context.token());
-        assertEquals("/app-data", context.apiBase());
-        assertEquals("app_5", context.profile());
-        assertEquals(1790000000L, context.expiresAt());
+        assertEquals(5L, result.appId());
+        assertEquals("考勤系统", result.appName());
+        assertEquals("jwt-token", result.appToken());
+        assertEquals("/app-data", result.apiBase());
+        assertEquals("app_5", result.profile());
+        assertEquals(1790000000L, result.expiresAt());
+        assertEquals("/ai/app/preview/0123456789abcdef0123456789abcdef/index.html", result.entryPath());
     }
 
     @Test
-    void rejectsDataContextForNonOwner()
+    void rejectsOpenForNonOwner()
     {
         AiApp bound = app(5L);
         bound.setOwnerUserId(USER_ID);
         when(appMapper.selectAiAppById(5L)).thenReturn(bound);
 
-        assertThrows(ServiceException.class, () -> service.issueDataContext(5L, 4L));
+        assertThrows(ServiceException.class, () -> service.openApp(5L, 4L));
         verify(appDataService, never()).mintToken(anyLong(), anyLong(), any());
+        verify(aiAppPreviewService, never()).issueTicket(anyLong(), anyLong());
     }
 
     @Test
-    void rejectsDataContextForMissingApp()
+    void rejectsOpenForMissingApp()
     {
         when(appMapper.selectAiAppById(9L)).thenReturn(null);
-        assertThrows(ServiceException.class, () -> service.issueDataContext(9L, USER_ID));
+        assertThrows(ServiceException.class, () -> service.openApp(9L, USER_ID));
         verify(appDataService, never()).mintToken(anyLong(), anyLong(), any());
+        verify(aiAppPreviewService, never()).issueTicket(anyLong(), anyLong());
+    }
+
+    @Test
+    void myAppListForcesOwnerCondition()
+    {
+        when(appMapper.selectAiAppList(any())).thenReturn(java.util.List.of());
+
+        AiApp query = new AiApp();
+        query.setOwnerUserId(999L);
+        service.selectMyAppList(USER_ID, query);
+
+        ArgumentCaptor<AiApp> captor = ArgumentCaptor.forClass(AiApp.class);
+        verify(appMapper).selectAiAppList(captor.capture());
+        assertEquals(USER_ID, captor.getValue().getOwnerUserId(), "列表查询必须强制归属当前用户");
     }
 
     // ==================== 辅助 ====================

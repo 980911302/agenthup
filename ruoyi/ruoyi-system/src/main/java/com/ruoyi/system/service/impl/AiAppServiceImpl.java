@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -20,7 +21,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
-import com.ruoyi.system.ai.app.AiAppDataContext;
+import com.ruoyi.system.ai.app.AiAppOpenResult;
+import com.ruoyi.system.ai.app.AiAppPreviewService;
 import com.ruoyi.system.ai.appdata.AppDataProperties;
 import com.ruoyi.system.ai.appdata.AppDataService;
 import com.ruoyi.system.ai.appdata.AppDataToken;
@@ -91,6 +93,9 @@ public class AiAppServiceImpl implements IAiAppService
     private AppDataProperties appDataProperties;
 
     @Autowired
+    private AiAppPreviewService aiAppPreviewService;
+
+    @Autowired
     private WorkspaceScopeService workspaceScopeService;
 
     @Autowired
@@ -128,7 +133,15 @@ public class AiAppServiceImpl implements IAiAppService
     }
 
     @Override
-    public AiAppDataContext issueDataContext(Long appId, Long userId)
+    public List<AiApp> selectMyAppList(Long userId, AiApp query)
+    {
+        AiApp condition = query == null ? new AiApp() : query;
+        condition.setOwnerUserId(userId);
+        return aiAppMapper.selectAiAppList(condition);
+    }
+
+    @Override
+    public AiAppOpenResult openApp(Long appId, Long userId)
     {
         AiApp app = appId == null ? null : aiAppMapper.selectAiAppById(appId);
         if (app == null || userId == null || !userId.equals(app.getOwnerUserId()))
@@ -137,9 +150,10 @@ public class AiAppServiceImpl implements IAiAppService
             throw new ServiceException("应用不存在或无权访问");
         }
         AppDataToken token = appDataService.mintToken(app.getAppId(), userId, null);
-        return new AiAppDataContext(app.getAppId(), app.getAppName(), token.token(),
+        String ticket = aiAppPreviewService.issueTicket(app.getAppId(), userId);
+        return new AiAppOpenResult(app.getAppId(), app.getAppName(), token.token(),
                 appDataProperties.getPublicUrl(), AppDataService.schemaName(app.getAppId()),
-                token.expiresAtEpochSeconds());
+                token.expiresAtEpochSeconds(), "/ai/app/preview/" + ticket + "/index.html");
     }
 
     // ==================== 内部 ====================

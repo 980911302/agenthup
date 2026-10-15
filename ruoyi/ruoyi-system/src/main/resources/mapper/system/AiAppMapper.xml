@@ -46,6 +46,16 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         limit 1
     </select>
 
+    <select id="selectAiAppList" parameterType="AiApp" resultMap="AiAppResult">
+        <include refid="selectAiAppVo"/>
+        <where>
+            del_flag = '0'
+            <if test="ownerUserId != null">AND owner_user_id = #{ownerUserId}</if>
+            <if test="appName != null and appName != ''">AND app_name like concat('%', #{appName}, '%')</if>
+        </where>
+        order by app_id desc
+    </select>
+
     <insert id="insertAiApp" parameterType="AiApp" useGeneratedKeys="true" keyProperty="appId">
         insert into ai_app
         <trim prefix="(" suffix=")" suffixOverrides=",">

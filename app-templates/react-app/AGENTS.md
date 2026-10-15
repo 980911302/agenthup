@@ -33,6 +33,7 @@ React + TypeScript + Vite + pnpm(版本以 package.json 为准,Node ≥ 20.19)�
 | 本地预览(可选) | `pnpm dev`(用完记得停掉,不要长期占端口) |
 
 - TypeScript `strict` 已开启,**构建会先跑类型检查**,类型不过等于构建不过。
+- 平台的预览从 **`app/dist`(构建产物)**提供静态文件:想让预览里看到最新效果,必须先 `sh check.sh build`。
 - 加第三方依赖用 `pnpm add <包>`,并说明用途;能用平台已有能力就不要引大依赖。
 
 ## 3. 结构与编码约定

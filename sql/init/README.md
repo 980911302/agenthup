@@ -69,7 +69,7 @@ psql -U postgres -d kb_db < 11_mem_pg.sql
 | `15_ai_user_file_menu.sql` | 菜单 | sys_menu, sys_role_menu(个人文件菜单 2130-2132 与 `ai:userfile:*` 权限点) |
 | `16_oauth_keycloak.sql` | 认证(可选) | sys_user_oauth_account(启用 `OAUTH_LOGIN_ENABLED` 时必需) |
 | `17_ai_app_template.sql` | 应用 | ai_app_template + 菜单 2150-2154(`ai:appTemplate:*`,挂 2100「应用」下) |
-| `18_ai_app.sql` | 应用 | ai_app(应用实体:会话/项目绑定、模版快照) |
+| `18_ai_app.sql` | 应用 | ai_app(应用实体:会话/项目绑定、模版快照)+ 菜单 2160-2161(`ai:app:*`) |
 
 ## 与旧脚本的对应关系
 
@@ -90,7 +90,7 @@ psql -U postgres -d kb_db < 11_mem_pg.sql
 | 15 | ai_user_file_menu.sql |
 | 16 | oauth_keycloak.sql |
 | 17 | ai_app_template.sql, ai_app_template_menu.sql |
-| 18 | ai_app.sql |
+| 18 | ai_app.sql, ai_app_menu.sql |
 
 ## 注意事项
 
