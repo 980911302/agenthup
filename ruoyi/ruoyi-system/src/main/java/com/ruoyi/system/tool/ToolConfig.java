@@ -25,10 +25,11 @@ public class ToolConfig
 {
     @Bean
     public ToolCallbackProvider builtinToolCallbackProvider(
-        BuiltinTools builtinTools, AgentMetaTools agentMetaTools, AiJobTools aiJobTools)
+        BuiltinTools builtinTools, AgentMetaTools agentMetaTools, AiJobTools aiJobTools,
+        AppDataTools appDataTools)
     {
         return MethodToolCallbackProvider.builder()
-            .toolObjects(builtinTools, agentMetaTools, aiJobTools)
+            .toolObjects(builtinTools, agentMetaTools, aiJobTools, appDataTools)
             .build();
     }
 

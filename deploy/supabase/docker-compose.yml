@@ -1,0 +1,75 @@
+# 应用数据层:自托管 Supabase 精简栈(仅 Postgres + PostgREST)
+# 用途:给平台生成的应用提供数据读写 REST 接口;认证用平台后端签发的 JWT,不启用 GoTrue。
+# 文档:docs/应用数据层设计.md
+# 用法:cp .env.example .env && docker compose up -d
+name: app-data
+
+services:
+  db:
+    image: supabase/postgres:17.6.1.136
+    container_name: app-data-db
+    restart: unless-stopped
+    # init/ 下的脚本仅在首次初始化(空数据卷)时执行;存量库请手动 psql 执行,脚本幂等
+    volumes:
+      - ./init/98-platform.sql:/docker-entrypoint-initdb.d/init-scripts/98-platform.sql:ro
+      - ./init/99-roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+      - db-data:/var/lib/postgresql/data
+      # 保存 pgsodium 解密密钥,备份时必须一并保留
+      - db-config:/etc/postgresql-custom
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_DB: postgres
+      POSTGRES_PORT: 5432
+      PGPORT: 5432
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: postgres
+    ports:
+      # 仅本机回环:供后端 / 运维 psql 连接;若后端在容器里,见 README「接入」一节
+      - "127.0.0.1:${APP_DATA_DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    command:
+      [
+        "postgres",
+        "-c",
+        "config_file=/etc/postgresql/postgresql.conf"
+      ]
+
+  rest:
+    image: postgrest/postgrest:v14.17
+    container_name: app-data-rest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD}@db:5432/postgres
+      # 兜底值;实际暴露的 schema 由 postgrest.pre_config() 动态计算(见 init/98-platform.sql)
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_EXTRA_SEARCH_PATH: public
+      PGRST_DB_MAX_ROWS: 1000
+      PGRST_JWT_SECRET: ${APP_DATA_JWT_SECRET:?请在 .env 中设置 APP_DATA_JWT_SECRET}
+      PGRST_DB_USE_LEGACY_GUCS: "false"
+      # 启用 in-database 配置的动态 schema 计算;不指定它 pre_config 不会被调用(v14 无默认值)
+      PGRST_DB_PRE_CONFIG: postgrest.pre_config
+      PGRST_OPENAPI_MODE: ${PGRST_OPENAPI_MODE:-disabled}
+      PGRST_ADMIN_SERVER_PORT: 3001
+      PGRST_ADMIN_SERVER_HOST: localhost
+    ports:
+      # 仅本机回环:对外统一经 nginx 反代到 /app-data
+      - "127.0.0.1:${APP_DATA_REST_PORT:-3100}:3000"
+    healthcheck:
+      test: ["CMD", "postgrest", "--ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  db-data:
+  db-config:

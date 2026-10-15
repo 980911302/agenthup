@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.AiAppTemplateMapper">
+
+    <resultMap type="AiAppTemplate" id="AiAppTemplateResult">
+        <result property="templateId"   column="template_id"   />
+        <result property="templateCode" column="template_code" />
+        <result property="templateName" column="template_name" />
+        <result property="description"  column="description"   />
+        <result property="version"      column="version"       />
+        <result property="fileName"     column="file_name"     />
+        <result property="fileMd5"      column="file_md5"      />
+        <result property="fileSize"     column="file_size"     />
+        <result property="manifest"     column="manifest"      />
+        <result property="isDefault"    column="is_default"    />
+        <result property="sort"         column="sort"          />
+        <result property="status"       column="status"        />
+        <result property="delFlag"      column="del_flag"      />
+        <result property="createBy"     column="create_by"     />
+        <result property="createTime"   column="create_time"   />
+        <result property="updateBy"     column="update_by"     />
+        <result property="updateTime"   column="update_time"   />
+        <result property="remark"       column="remark"        />
+    </resultMap>
+
+    <sql id="selectAiAppTemplateVo">
+        select template_id, template_code, template_name, description, version, file_name, file_md5, file_size,
+               manifest, is_default, sort, status, del_flag, create_by, create_time, update_by, update_time, remark
+        from ai_app_template
+    </sql>
+
+    <select id="selectAiAppTemplateById" parameterType="Long" resultMap="AiAppTemplateResult">
+        <include refid="selectAiAppTemplateVo"/>
+        where del_flag = '0' and template_id = #{templateId}
+    </select>
+
+    <select id="selectAiAppTemplateByCodeIncludeDeleted" parameterType="String" resultMap="AiAppTemplateResult">
+        <include refid="selectAiAppTemplateVo"/>
+        where template_code = #{templateCode}
+        order by template_id desc limit 1
+    </select>
+
+    <select id="selectAiAppTemplateList" parameterType="AiAppTemplate" resultMap="AiAppTemplateResult">
+        <include refid="selectAiAppTemplateVo"/>
+        <where>
+            del_flag = '0'
+            <if test="templateCode != null and templateCode != ''">
+                AND template_code like concat('%', #{templateCode}, '%')
+            </if>
+            <if test="templateName != null and templateName != ''">
+                AND template_name like concat('%', #{templateName}, '%')
+            </if>
+            <if test="status != null and status != ''">
+                AND status = #{status}
+            </if>
+            <if test="isDefault != null and isDefault != ''">
+                AND is_default = #{isDefault}
+            </if>
+        </where>
+        order by is_default desc, sort asc, template_id desc
+    </select>
+
+    <select id="selectDefault" resultMap="AiAppTemplateResult">
+        <include refid="selectAiAppTemplateVo"/>
+        where del_flag = '0' and is_default = '1' and status = '0'
+        order by template_id desc limit 1
+    </select>
+
+    <insert id="insertAiAppTemplate" parameterType="AiAppTemplate" useGeneratedKeys="true" keyProperty="templateId">
+        insert into ai_app_template
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            <if test="templateCode != null and templateCode != ''">template_code,</if>
+            <if test="templateName != null and templateName != ''">template_name,</if>
+            <if test="description != null">description,</if>
+            <if test="version != null and version != ''">version,</if>
+            <if test="fileName != null and fileName != ''">file_name,</if>
+            <if test="fileMd5 != null and fileMd5 != ''">file_md5,</if>
+            <if test="fileSize != null">file_size,</if>
+            <if test="manifest != null">manifest,</if>
+            <if test="isDefault != null and isDefault != ''">is_default,</if>
+            <if test="sort != null">sort,</if>
+            <if test="status != null and status != ''">status,</if>
+            <if test="remark != null">remark,</if>
+            <if test="createBy != null and createBy != ''">create_by,</if>
+            create_time
+        </trim>
+        <trim prefix="values (" suffix=")" suffixOverrides=",">
+            <if test="templateCode != null and templateCode != ''">#{templateCode},</if>
+            <if test="templateName != null and templateName != ''">#{templateName},</if>
+            <if test="description != null">#{description},</if>
+            <if test="version != null and version != ''">#{version},</if>
+            <if test="fileName != null and fileName != ''">#{fileName},</if>
+            <if test="fileMd5 != null and fileMd5 != ''">#{fileMd5},</if>
+            <if test="fileSize != null">#{fileSize},</if>
+            <if test="manifest != null">#{manifest},</if>
+            <if test="isDefault != null and isDefault != ''">#{isDefault},</if>
+            <if test="sort != null">#{sort},</if>
+            <if test="status != null and status != ''">#{status},</if>
+            <if test="remark != null">#{remark},</if>
+            <if test="createBy != null and createBy != ''">#{createBy},</if>
+            sysdate()
+        </trim>
+    </insert>
+
+    <update id="reactivateAiAppTemplate" parameterType="AiAppTemplate">
+        update ai_app_template
+           set del_flag = '0',
+               template_name = #{templateName},
+               description = #{description},
+               version = #{version},
+               file_name = #{fileName},
+               file_md5 = #{fileMd5},
+               file_size = #{fileSize},
+               manifest = #{manifest},
+               is_default = #{isDefault},
+               sort = #{sort},
+               status = #{status},
+               remark = #{remark},
+               update_by = #{updateBy},
+               update_time = sysdate()
+         where template_id = #{templateId}
+    </update>
+
+    <update id="updateAiAppTemplate" parameterType="AiAppTemplate">
+        update ai_app_template
+        <trim prefix="SET" suffixOverrides=",">
+            <if test="templateName != null and templateName != ''">template_name = #{templateName},</if>
+            <if test="description != null">description = #{description},</if>
+            <if test="version != null and version != ''">version = #{version},</if>
+            <if test="fileName != null and fileName != ''">file_name = #{fileName},</if>
+            <if test="fileMd5 != null and fileMd5 != ''">file_md5 = #{fileMd5},</if>
+            <if test="fileSize != null">file_size = #{fileSize},</if>
+            <if test="manifest != null">manifest = #{manifest},</if>
+            <if test="isDefault != null and isDefault != ''">is_default = #{isDefault},</if>
+            <if test="sort != null">sort = #{sort},</if>
+            <if test="status != null and status != ''">status = #{status},</if>
+            <if test="remark != null">remark = #{remark},</if>
+            <if test="updateBy != null and updateBy != ''">update_by = #{updateBy},</if>
+            update_time = sysdate()
+        </trim>
+        where template_id = #{templateId}
+    </update>
+
+    <update id="clearDefaultExcept" parameterType="Long">
+        update ai_app_template
+           set is_default = '0'
+         where is_default = '1' and del_flag = '0' and template_id != #{templateId}
+    </update>
+
+    <update id="deleteAiAppTemplateByIds" parameterType="Long">
+        update ai_app_template set del_flag = '2' where template_id in
+        <foreach item="templateId" collection="array" open="(" separator="," close=")">
+            #{templateId}
+        </foreach>
+    </update>
+
+</mapper>

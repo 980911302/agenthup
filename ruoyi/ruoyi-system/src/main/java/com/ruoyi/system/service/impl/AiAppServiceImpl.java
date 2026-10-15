@@ -1,0 +1,287 @@
+package com.ruoyi.system.service.impl;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.system.ai.app.AiAppDataContext;
+import com.ruoyi.system.ai.appdata.AppDataProperties;
+import com.ruoyi.system.ai.appdata.AppDataService;
+import com.ruoyi.system.ai.appdata.AppDataToken;
+import com.ruoyi.system.ai.session.SessionAccessGuard;
+import com.ruoyi.system.domain.AiApp;
+import com.ruoyi.system.domain.AiAppTemplate;
+import com.ruoyi.system.domain.AiChatSession;
+import com.ruoyi.system.mapper.AiAppMapper;
+import com.ruoyi.system.service.IAiAppService;
+import com.ruoyi.system.service.IAiAppTemplateService;
+import com.ruoyi.system.tool.AiToolProperties;
+import com.ruoyi.system.tool.WorkspaceSandbox;
+import com.ruoyi.system.tool.WorkspaceScopeService;
+
+/**
+ * 应用 服务层实现:解析绑定 → 未绑定则用默认模版创建。
+ *
+ * <p>创建流程(全部成功才对外生效):
+ * <ol>
+ *   <li>取默认模版并读出包体;</li>
+ *   <li>插入 ai_app(绑定会话或项目,快照模版 code/version);</li>
+ *   <li>供给数据空间(appDataService.provision → Postgres schema/角色);</li>
+ *   <li>解包脚手架到工作区 {@code app/}(已有 index.html 不覆盖),写入 {@code agenthub.app.json};</li>
+ *   <li>任一步失败:物理删行并抛出,释放会话/项目唯一键(磁盘残留无害,下次重试会补写配置)。</li>
+ * </ol>
+ *
+ * <p><b>刻意不加 @Transactional</b>:解析要在拿到条带锁之后重新查询绑定,才能看到
+ * 前一个持锁者的提交(事务快照会把它挡在外面);单条 insert + 显式补偿足够。
+ * 同一实例内用按键分条带锁防并发首用;跨实例的极端并发由两个唯一键兜底。
+ *
+ * @author ruoyi
+ */
+@Service
+public class AiAppServiceImpl implements IAiAppService
+{
+    private static final Logger log = LoggerFactory.getLogger(AiAppServiceImpl.class);
+
+    /** 应用脚手架在工作区内的固定目录(模板 AGENTS.md 的约定:应用位于工作区的 app/ 目录) */
+    public static final String APP_DIR = "app";
+
+    /** 运行期配置文件(平台写入,应用只读) */
+    public static final String APP_CONFIG_FILE = "agenthub.app.json";
+
+    private static final String DEFAULT_APP_NAME = "未命名应用";
+
+    private static final int MAX_APP_NAME_LENGTH = 100;
+
+    /** 按键分条带加锁的条带数:同一会话/项目的并发首次解析只允许一个走到创建 */
+    private static final int LOCK_STRIPES = 64;
+
+    private final Object[] locks = new Object[LOCK_STRIPES];
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Autowired
+    private AiAppMapper aiAppMapper;
+
+    @Autowired
+    private SessionAccessGuard sessionAccessGuard;
+
+    @Autowired
+    private IAiAppTemplateService aiAppTemplateService;
+
+    @Autowired
+    private AppDataService appDataService;
+
+    @Autowired
+    private AppDataProperties appDataProperties;
+
+    @Autowired
+    private WorkspaceScopeService workspaceScopeService;
+
+    @Autowired
+    private AiToolProperties aiToolProperties;
+
+    public AiAppServiceImpl()
+    {
+        for (int i = 0; i < LOCK_STRIPES; i++)
+        {
+            locks[i] = new Object();
+        }
+    }
+
+    @Override
+    public AiApp resolveForSession(String sessionId, Long userId, String username, boolean admin)
+    {
+        AiChatSession session = sessionAccessGuard.requireOwned(sessionId, userId, admin);
+        String lockKey = session.getProjectId() != null
+                ? "project-" + session.getProjectId() : "session-" + session.getSessionId();
+        synchronized (locks[Math.floorMod(lockKey.hashCode(), LOCK_STRIPES)])
+        {
+            AiApp existing = findBound(session);
+            if (existing != null)
+            {
+                return existing;
+            }
+            return createForSession(session, username);
+        }
+    }
+
+    @Override
+    public AiApp selectAiAppById(Long appId)
+    {
+        return appId == null ? null : aiAppMapper.selectAiAppById(appId);
+    }
+
+    @Override
+    public AiAppDataContext issueDataContext(Long appId, Long userId)
+    {
+        AiApp app = appId == null ? null : aiAppMapper.selectAiAppById(appId);
+        if (app == null || userId == null || !userId.equals(app.getOwnerUserId()))
+        {
+            // 与应用其余对外接口同口径:不区分「不存在」与「不属于你」
+            throw new ServiceException("应用不存在或无权访问");
+        }
+        AppDataToken token = appDataService.mintToken(app.getAppId(), userId, null);
+        return new AiAppDataContext(app.getAppId(), app.getAppName(), token.token(),
+                appDataProperties.getPublicUrl(), AppDataService.schemaName(app.getAppId()),
+                token.expiresAtEpochSeconds());
+    }
+
+    // ==================== 内部 ====================
+
+    private AiApp findBound(AiChatSession session)
+    {
+        return session.getProjectId() != null
+                ? aiAppMapper.selectAiAppByProjectId(session.getProjectId())
+                : aiAppMapper.selectAiAppBySessionId(session.getSessionId());
+    }
+
+    private AiApp createForSession(AiChatSession session, String username)
+    {
+        AiAppTemplate template = aiAppTemplateService.selectDefaultTemplate();
+        if (template == null)
+        {
+            throw new ServiceException("还没有可用的默认应用模版:请先在「应用模版」中上传模版、设为默认且状态为正常");
+        }
+        byte[] packageBytes = aiAppTemplateService.readPackage(template.getTemplateId());
+
+        AiApp app = new AiApp();
+        app.setAppName(appName(session.getTitle()));
+        app.setOwnerUserId(session.getUserId());
+        if (session.getProjectId() != null)
+        {
+            app.setProjectId(session.getProjectId());
+        }
+        else
+        {
+            app.setSessionId(session.getSessionId());
+        }
+        app.setTemplateId(template.getTemplateId());
+        app.setTemplateCode(template.getTemplateCode());
+        app.setTemplateVersion(template.getVersion());
+        app.setCreateBy(username);
+        app.setUpdateBy(username);
+        aiAppMapper.insertAiApp(app);
+
+        try
+        {
+            // 数据空间先就绪:否则随后的建表工具立刻不可用
+            appDataService.provision(app.getAppId());
+            installTemplate(packageBytes, session, app);
+        }
+        catch (RuntimeException e)
+        {
+            // 应用从未对外生效:物理删行释放唯一键;磁盘上的 app/ 目录留下无害,
+            // 重试时按「已有 index.html 不覆盖」跳过解包并补写配置
+            aiAppMapper.deletePhysicalById(app.getAppId());
+            log.warn("应用创建失败已回滚: appId={} sessionId={} cause={}",
+                    app.getAppId(), session.getSessionId(), e.getMessage());
+            throw e;
+        }
+        log.info("应用已创建并绑定: appId={} sessionId={} projectId={} template={}@{}",
+                app.getAppId(), app.getSessionId(), app.getProjectId(),
+                app.getTemplateCode(), app.getTemplateVersion());
+        return app;
+    }
+
+    /** 解包脚手架 + 写运行期配置;工作区根按会话作用域解析(挂项目时即项目工作区)。 */
+    private void installTemplate(byte[] packageBytes, AiChatSession session, AiApp app)
+    {
+        try
+        {
+            Path workspaceRoot = workspaceScopeService.resolveRoot(aiToolProperties, session.getSessionId(), true);
+            Path appDir = WorkspaceSandbox.resolveSafe(workspaceRoot, APP_DIR);
+            Files.createDirectories(appDir);
+            if (!Files.exists(appDir.resolve("index.html")))
+            {
+                unpack(packageBytes, appDir);
+            }
+            else
+            {
+                log.info("工作区已存在应用文件,跳过解包仅补写配置: appId={} dir={}", app.getAppId(), appDir);
+            }
+            writeAppConfig(appDir, app);
+        }
+        catch (IOException e)
+        {
+            throw new ServiceException("应用脚手架写入工作区失败: " + e.getMessage());
+        }
+        catch (SecurityException e)
+        {
+            throw new ServiceException("应用脚手架写入被拒绝: " + e.getMessage());
+        }
+    }
+
+    /** 解包(路径逐条过沙箱校验,zip-slip/符号链接直接拒绝)。 */
+    private void unpack(byte[] packageBytes, Path appDir) throws IOException
+    {
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(packageBytes), StandardCharsets.UTF_8))
+        {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null)
+            {
+                String name = entry.getName() == null ? "" : entry.getName().replace('\\', '/');
+                if (name.isBlank() || name.startsWith("__MACOSX/") || name.endsWith(".DS_Store"))
+                {
+                    continue;
+                }
+                Path target = WorkspaceSandbox.resolveSafe(appDir, name);
+                if (name.endsWith("/"))
+                {
+                    Files.createDirectories(target);
+                    continue;
+                }
+                Files.createDirectories(target.getParent());
+                Files.copy(zip, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+    }
+
+    /** 写 agenthub.app.json:appId 供应用侧/宿主识别;apiBase 待数据接口开放后由平台改写。 */
+    private void writeAppConfig(Path appDir, AiApp app) throws IOException
+    {
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("appId", String.valueOf(app.getAppId()));
+        config.put("apiBase", "");
+        config.put("templateCode", app.getTemplateCode());
+        config.put("templateVersion", app.getTemplateVersion());
+        try
+        {
+            String json = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(config);
+            Files.writeString(appDir.resolve(APP_CONFIG_FILE), json + "\n", StandardCharsets.UTF_8);
+        }
+        catch (JsonProcessingException e)
+        {
+            throw new IOException("运行期配置序列化失败: " + e.getMessage(), e);
+        }
+    }
+
+    private static String appName(String title)
+    {
+        if (StringUtils.isEmpty(title))
+        {
+            return DEFAULT_APP_NAME;
+        }
+        String name = title.trim();
+        if (name.isEmpty())
+        {
+            return DEFAULT_APP_NAME;
+        }
+        return name.length() > MAX_APP_NAME_LENGTH ? name.substring(0, MAX_APP_NAME_LENGTH) : name;
+    }
+}

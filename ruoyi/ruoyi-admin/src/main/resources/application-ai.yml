@@ -104,6 +104,35 @@ ruoyi:
       # 预签名 URL 有效期秒数。够浏览器加载完即可 —— 给长了等于把私有对象变成可转发的公开链接
       presign-ttl-seconds: 300
 
+    # ------------------------------------------------------------
+    # 应用数据层控制面(绑定 com.ruoyi.system.ai.appdata.AppDataProperties)
+    # 数据面(浏览器 → PostgREST → Postgres)部署在 deploy/supabase/,
+    # 隔离模型与接口见 docs/应用数据层设计.md;这里只放控制面连接与令牌参数。
+    # 未部署这套栈的环境保持 enabled=false,相关调用会给出明确报错而不是连接超时。
+    # ------------------------------------------------------------
+    app-data:
+      enabled: ${AI_APP_DATA_ENABLED:false}
+      # 控制面连接(仅本机/内网;Postgres 不对公网暴露)
+      jdbc-url: ${AI_APP_DATA_JDBC_URL:jdbc:postgresql://127.0.0.1:5433/postgres}
+      username: ${AI_APP_DATA_USERNAME:postgres}
+      password: ${AI_APP_DATA_PASSWORD:}
+      # 必须与部署栈 .env 的 APP_DATA_JWT_SECRET 完全一致,且 >= 32 字符(HS256 密钥长度要求)
+      jwt-secret: ${AI_APP_DATA_JWT_SECRET:}
+      # 应用令牌有效期秒数(默认 2 小时;过期由宿主重新获取,应用侧不长期持有)
+      token-ttl-seconds: 7200
+      # 应用侧访问数据面的公开地址(浏览器用它拼表请求,如 /app-data/notes)。
+      # 生产走 nginx 同源反代到 PostgREST;前端联调可配成 http://127.0.0.1:3100
+      public-url: ${AI_APP_DATA_PUBLIC_URL:/app-data}
+
+    # ------------------------------------------------------------
+    # 「应用」线(绑定 com.ruoyi.system.ai.app.AiAppProperties)
+    # 目前只放应用模版包落盘根目录:上传的 zip 按 {root}/{templateId}/package.zip 存放。
+    # 与工作区/技能目录同理,不要留空:留空回退 {ruoyi.profile}/ai-app-templates,
+    # 而 ruoyi.profile 被 /profile/** 静态映射且 GET 免鉴权;多实例需共享持久卷。
+    # ------------------------------------------------------------
+    app:
+      template-root: ./agent-java/ai/app-templates
+
 # AI 会话上下文文件存储
 ai:
   chat:

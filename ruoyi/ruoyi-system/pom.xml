@@ -106,6 +106,14 @@
             <artifactId>neo4j-java-driver</artifactId>
         </dependency>
 
+        <!-- PostgreSQL 驱动:AppDataService 控制面用 JDBC 直连应用数据层
+             (deploy/supabase/,见 docs/应用数据层设计.md),端到端测试也在本模块跑,
+             不能只依赖入口模块 classpath 里的那一份 -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+        </dependency>
+
         <!-- MCP JSON 序列化实现(StdioClientTransport 构造器需要 McpJsonMapper) -->
         <dependency>
             <groupId>io.modelcontextprotocol.sdk</groupId>

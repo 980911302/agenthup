@@ -1,0 +1,341 @@
+package com.ruoyi.system.service.impl;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.system.ai.app.AiAppDataContext;
+import com.ruoyi.system.ai.appdata.AppDataProperties;
+import com.ruoyi.system.ai.appdata.AppDataService;
+import com.ruoyi.system.ai.appdata.AppDataToken;
+import com.ruoyi.system.ai.session.SessionAccessGuard;
+import com.ruoyi.system.domain.AiApp;
+import com.ruoyi.system.domain.AiAppTemplate;
+import com.ruoyi.system.domain.AiChatSession;
+import com.ruoyi.system.mapper.AiAppMapper;
+import com.ruoyi.system.service.IAiAppTemplateService;
+import com.ruoyi.system.tool.AiToolProperties;
+import com.ruoyi.system.tool.WorkspaceScopeService;
+
+/**
+ * 应用解析与创建语义(不依赖数据库):
+ * 会话/项目绑定命中直接复用;未命中用默认模版创建 —— 绑定归属、脚手架解包、
+ * 运行期配置、失败补偿。
+ */
+class AiAppServiceImplTest
+{
+    private static final long USER_ID = 3L;
+    private static final String SESSION_ID = "s1";
+
+    private Path workspaceRoot;
+    private AiAppMapper appMapper;
+    private SessionAccessGuard sessionAccessGuard;
+    private IAiAppTemplateService templateService;
+    private AppDataService appDataService;
+    private AppDataProperties appDataProperties;
+    private WorkspaceScopeService workspaceScopeService;
+    private AiAppServiceImpl service;
+
+    @BeforeEach
+    void setUp(@TempDir Path tempDir) throws IOException
+    {
+        this.workspaceRoot = tempDir;
+        appMapper = mock(AiAppMapper.class);
+        sessionAccessGuard = mock(SessionAccessGuard.class);
+        templateService = mock(IAiAppTemplateService.class);
+        appDataService = mock(AppDataService.class);
+        appDataProperties = new AppDataProperties();
+        appDataProperties.setPublicUrl("/app-data");
+        workspaceScopeService = mock(WorkspaceScopeService.class);
+
+        service = new AiAppServiceImpl();
+        ReflectionTestUtils.setField(service, "aiAppMapper", appMapper);
+        ReflectionTestUtils.setField(service, "sessionAccessGuard", sessionAccessGuard);
+        ReflectionTestUtils.setField(service, "aiAppTemplateService", templateService);
+        ReflectionTestUtils.setField(service, "appDataService", appDataService);
+        ReflectionTestUtils.setField(service, "appDataProperties", appDataProperties);
+        ReflectionTestUtils.setField(service, "workspaceScopeService", workspaceScopeService);
+        ReflectionTestUtils.setField(service, "aiToolProperties", new AiToolProperties());
+    }
+
+    @Test
+    void returnsExistingSessionBindingWithoutCreating() throws Exception
+    {
+        when(sessionAccessGuard.requireOwned(SESSION_ID, USER_ID, false)).thenReturn(session(null, "考勤系统"));
+        AiApp bound = app(5L);
+        when(appMapper.selectAiAppBySessionId(SESSION_ID)).thenReturn(bound);
+
+        AiApp resolved = service.resolveForSession(SESSION_ID, USER_ID, "alice", false);
+
+        assertEquals(5L, resolved.getAppId());
+        verify(templateService, never()).selectDefaultTemplate();
+        verify(appMapper, never()).insertAiApp(any());
+        verify(appDataService, never()).provision(any(Long.class));
+    }
+
+    @Test
+    void returnsExistingProjectBindingForProjectSession() throws Exception
+    {
+        when(sessionAccessGuard.requireOwned(SESSION_ID, USER_ID, false)).thenReturn(session(9L, "考勤系统"));
+        when(appMapper.selectAiAppByProjectId(9L)).thenReturn(app(5L));
+
+        AiApp resolved = service.resolveForSession(SESSION_ID, USER_ID, "alice", false);
+
+        assertEquals(5L, resolved.getAppId());
+        verify(appMapper, never()).selectAiAppBySessionId(any());
+        verify(appMapper, never()).insertAiApp(any());
+    }
+
+    @Test
+    void createsAndBindsToSessionWithDefaultTemplate() throws Exception
+    {
+        byte[] packageBytes = templateZip();
+        stubCreation(packageBytes);
+
+        AiApp resolved = service.resolveForSession(SESSION_ID, USER_ID, "alice", false);
+
+        assertEquals(42L, resolved.getAppId());
+        ArgumentCaptor<AiApp> captor = ArgumentCaptor.forClass(AiApp.class);
+        verify(appMapper).insertAiApp(captor.capture());
+        AiApp row = captor.getValue();
+        assertEquals(SESSION_ID, row.getSessionId());
+        assertNull(row.getProjectId());
+        assertEquals("考勤系统", row.getAppName());
+        assertEquals(USER_ID, row.getOwnerUserId());
+        assertEquals("react-app", row.getTemplateCode());
+        assertEquals("1.0.0", row.getTemplateVersion());
+
+        verify(appDataService).provision(42L);
+        Path appDir = workspaceRoot.resolve("app");
+        assertTrue(Files.exists(appDir.resolve("index.html")), "脚手架应解包到工作区 app/");
+        assertTrue(Files.exists(appDir.resolve("AGENTS.md")));
+        String config = Files.readString(appDir.resolve("agenthub.app.json"));
+        assertTrue(config.contains("\"42\""), config);
+        assertTrue(config.contains("react-app"), config);
+    }
+
+    @Test
+    void createsAndBindsToProjectForProjectSession() throws Exception
+    {
+        when(sessionAccessGuard.requireOwned(SESSION_ID, USER_ID, false)).thenReturn(session(9L, "考勤系统"));
+        when(appMapper.selectAiAppByProjectId(9L)).thenReturn(null);
+        when(templateService.selectDefaultTemplate()).thenReturn(defaultTemplate());
+        when(templateService.readPackage(7L)).thenReturn(templateZip());
+        when(workspaceScopeService.resolveRoot(any(), any(), anyBoolean())).thenReturn(workspaceRoot);
+        mockInsertAssignsId(42L);
+
+        service.resolveForSession(SESSION_ID, USER_ID, "alice", false);
+
+        ArgumentCaptor<AiApp> captor = ArgumentCaptor.forClass(AiApp.class);
+        verify(appMapper).insertAiApp(captor.capture());
+        assertEquals(9L, captor.getValue().getProjectId());
+        assertNull(captor.getValue().getSessionId());
+    }
+
+    @Test
+    void failsFastWhenNoDefaultTemplate()
+    {
+        when(sessionAccessGuard.requireOwned(SESSION_ID, USER_ID, false)).thenReturn(session(null, "考勤系统"));
+        when(appMapper.selectAiAppBySessionId(SESSION_ID)).thenReturn(null);
+        when(templateService.selectDefaultTemplate()).thenReturn(null);
+
+        ServiceException e = assertThrows(ServiceException.class,
+                () -> service.resolveForSession(SESSION_ID, USER_ID, "alice", false));
+        assertTrue(e.getMessage().contains("默认应用模版"), e.getMessage());
+        verify(appMapper, never()).insertAiApp(any());
+        verify(appDataService, never()).provision(any(Long.class));
+    }
+
+    @Test
+    void keepsExistingAppFilesAndRewritesConfig() throws Exception
+    {
+        Path appDir = workspaceRoot.resolve("app");
+        Files.createDirectories(appDir);
+        Files.writeString(appDir.resolve("index.html"), "旧页面");
+
+        stubCreation(templateZip());
+
+        service.resolveForSession(SESSION_ID, USER_ID, "alice", false);
+
+        assertEquals("旧页面", Files.readString(appDir.resolve("index.html")), "已有应用文件不应被覆盖");
+        assertTrue(Files.readString(appDir.resolve("agenthub.app.json")).contains("\"42\""));
+    }
+
+    @Test
+    void rollsBackRowWhenProvisionFails() throws Exception
+    {
+        stubDefaultTemplateAndPackage();
+        mockInsertAssignsId(42L);
+        when(workspaceScopeService.resolveRoot(any(), any(), anyBoolean())).thenReturn(workspaceRoot);
+        doAnswer(invocation -> {
+            throw new ServiceException("应用数据层未启用");
+        }).when(appDataService).provision(42L);
+
+        assertThrows(ServiceException.class,
+                () -> service.resolveForSession(SESSION_ID, USER_ID, "alice", false));
+
+        verify(appMapper).deletePhysicalById(42L);
+    }
+
+    @Test
+    void rejectsZipSlipEntryAndNeverWritesOutsideAppDir() throws Exception
+    {
+        byte[] malicious = zipOf(Map.of(
+                "agenthub.template.json", "{\"code\":\"react-app\",\"version\":\"1.0.0\"}",
+                "index.html", "<html></html>",
+                "AGENTS.md", "# 约定",
+                "../evil.txt", "boom"));
+        stubCreation(malicious);
+
+        assertThrows(ServiceException.class,
+                () -> service.resolveForSession(SESSION_ID, USER_ID, "alice", false));
+
+        assertFalse(Files.exists(workspaceRoot.resolve("evil.txt")), "越界文件绝不能落盘");
+        verify(appMapper).deletePhysicalById(42L);
+    }
+
+    @Test
+    void issuesDataContextForOwner()
+    {
+        AiApp bound = app(5L);
+        bound.setOwnerUserId(USER_ID);
+        bound.setAppName("考勤系统");
+        when(appMapper.selectAiAppById(5L)).thenReturn(bound);
+        when(appDataService.mintToken(5L, USER_ID, null)).thenReturn(new AppDataToken("jwt-token", 1790000000L));
+
+        AiAppDataContext context = service.issueDataContext(5L, USER_ID);
+
+        assertEquals(5L, context.appId());
+        assertEquals("考勤系统", context.appName());
+        assertEquals("jwt-token", context.token());
+        assertEquals("/app-data", context.apiBase());
+        assertEquals("app_5", context.profile());
+        assertEquals(1790000000L, context.expiresAt());
+    }
+
+    @Test
+    void rejectsDataContextForNonOwner()
+    {
+        AiApp bound = app(5L);
+        bound.setOwnerUserId(USER_ID);
+        when(appMapper.selectAiAppById(5L)).thenReturn(bound);
+
+        assertThrows(ServiceException.class, () -> service.issueDataContext(5L, 4L));
+        verify(appDataService, never()).mintToken(anyLong(), anyLong(), any());
+    }
+
+    @Test
+    void rejectsDataContextForMissingApp()
+    {
+        when(appMapper.selectAiAppById(9L)).thenReturn(null);
+        assertThrows(ServiceException.class, () -> service.issueDataContext(9L, USER_ID));
+        verify(appDataService, never()).mintToken(anyLong(), anyLong(), any());
+    }
+
+    // ==================== 辅助 ====================
+
+    private void stubCreation(byte[] packageBytes) throws Exception
+    {
+        stubDefaultTemplateAndPackage(packageBytes);
+        mockInsertAssignsId(42L);
+        when(workspaceScopeService.resolveRoot(any(), any(), anyBoolean())).thenReturn(workspaceRoot);
+    }
+
+    private void stubDefaultTemplateAndPackage() throws Exception
+    {
+        stubDefaultTemplateAndPackage(templateZip());
+    }
+
+    private void stubDefaultTemplateAndPackage(byte[] packageBytes) throws Exception
+    {
+        when(sessionAccessGuard.requireOwned(SESSION_ID, USER_ID, false)).thenReturn(session(null, "考勤系统"));
+        when(appMapper.selectAiAppBySessionId(SESSION_ID)).thenReturn(null);
+        when(templateService.selectDefaultTemplate()).thenReturn(defaultTemplate());
+        when(templateService.readPackage(7L)).thenReturn(packageBytes);
+    }
+
+    private void mockInsertAssignsId(long appId)
+    {
+        doAnswer(invocation -> {
+            AiApp row = invocation.getArgument(0);
+            row.setAppId(appId);
+            return 1;
+        }).when(appMapper).insertAiApp(any());
+    }
+
+    private static AiApp app(Long appId)
+    {
+        AiApp app = new AiApp();
+        app.setAppId(appId);
+        return app;
+    }
+
+    private static AiAppTemplate defaultTemplate()
+    {
+        AiAppTemplate template = new AiAppTemplate();
+        template.setTemplateId(7L);
+        template.setTemplateCode("react-app");
+        template.setVersion("1.0.0");
+        return template;
+    }
+
+    private static AiChatSession session(Long projectId, String title)
+    {
+        AiChatSession session = new AiChatSession();
+        session.setSessionId(SESSION_ID);
+        session.setUserId(USER_ID);
+        session.setProjectId(projectId);
+        session.setTitle(title);
+        return session;
+    }
+
+    private static byte[] templateZip() throws IOException
+    {
+        return zipOf(Map.of(
+                "agenthub.template.json", "{\"code\":\"react-app\",\"version\":\"1.0.0\"}",
+                "index.html", "<html></html>",
+                "AGENTS.md", "# 约定"));
+    }
+
+    private static byte[] zipOf(Map<String, String> entries) throws IOException
+    {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out, StandardCharsets.UTF_8))
+        {
+            for (Map.Entry<String, String> entry : new LinkedHashMap<>(entries).entrySet())
+            {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+}

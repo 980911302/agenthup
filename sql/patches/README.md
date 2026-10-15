@@ -37,6 +37,7 @@ kb_index_policy_v1、kb_chunk_v2、kb_graph_index_previous;14:ai_menu_regroup;
 - **model**:`ai_model_channel_drop_del_flag.sql`、`ai_model_input_modalities.sql`
 - **skill**:`ai_skill.sql`(建表)、`ai_skill_file.sql`、`ai_skill_image.sql`、`ai_skill_tts.sql`、`ai_skill_video.sql`
 - **tool**:`ai_tool_pi_workspace.sql`、`ai_tool_soft_delete_scaffold.sql`
+- **应用**:`ai_app_template.sql`(应用模版建表)、`ai_app_template_menu.sql`(菜单 2150-2154)、`ai_app.sql`(应用实体表)
 - **model 上游 / 个人文件**:`ai_upstream_model.sql`、`ai_user_file.sql`
 - **kb(PostgreSQL)**:`kb_knowledge.sql`、`kb_document.sql`、`kb_engine_menu.sql`、`kb_graph.sql`、
   `kb_graph_v2.sql`、`kb_graph_community.sql`、`kb_graph_text_unit.sql`、`kb_acl_private_default_v3.sql`
