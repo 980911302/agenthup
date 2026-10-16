@@ -27,6 +27,8 @@ import { ProjectDialog } from '@agenthub-cloud/ui'
 import { genId } from '../utils/id'
 import { confirmDanger, toast } from '@agenthub-cloud/ui'
 import { client, clientTools } from '../lib/chatClient'
+import AppPreviewPanel from '../components/AppPreviewPanel.vue'
+import { getAppBySession } from '../api/app'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -50,6 +52,12 @@ const targetWorkspacePath = ref('')
 const workspaceDrawerRef = ref(null)
 const settingsOpen = ref(false)
 const settingsTab = ref('profile')
+
+// 会话/项目绑定的应用:绑定存在时右侧出现预览面板(应用由搭建智能体在对话里创建,见 docs/应用模块.md)
+const boundApp = ref(null)
+const appPanelOpen = ref(false)
+const appPanelRef = ref(null)
+const autoOpenedAppKey = ref('')
 
 const projects = ref([])
 const projectSessions = ref({})
@@ -85,6 +93,9 @@ const run = useChatRun({
     refreshContext()
     loadSessions()
     refreshUserMessages()
+    // 智能体可能在本轮创建了应用或重新构建了产物:刷新绑定并重载预览
+    void refreshBoundApp()
+    if (appPanelOpen.value) appPanelRef.value?.reload()
   },
   onRemoteTurn: (sessionId) => {
     if (sessionId === conversationId.value) reloadTimeline()
@@ -111,6 +122,43 @@ const activeSession = computed(() => {
 const activeSessionTitle = computed(() => {
   return activeSession.value?.title?.trim() || (sessionPersisted.value ? '未命名会话' : '新建对话')
 })
+
+/**
+ * 拉取当前会话(或其项目)绑定的应用。
+ * - 新会话未落库 / 未绑定 → 隐藏面板;
+ * - 首次发现绑定(多为智能体在对话里刚建完应用)→ 自动展开预览;
+ * - 每轮结束(onDone)复跑:工具新建应用或重新构建后都会刷新。
+ */
+async function refreshBoundApp() {
+  const sessionId = conversationId.value
+  if (!sessionId) {
+    boundApp.value = null
+    appPanelOpen.value = false
+    autoOpenedAppKey.value = ''
+    return
+  }
+  try {
+    // 新会话未落库时接口返回 null,不需要前端预判"会话是否存在"
+    const res = await getAppBySession(sessionId)
+    const app = res?.data || null
+    boundApp.value = app
+    if (!app) {
+      appPanelOpen.value = false
+      autoOpenedAppKey.value = ''
+      return
+    }
+    const key = sessionId + ':' + app.appId
+    if (autoOpenedAppKey.value !== key) {
+      autoOpenedAppKey.value = key
+      appPanelOpen.value = true
+    }
+  } catch {
+    // 拉不到就当没有绑定,不打扰对话
+    boundApp.value = null
+  }
+}
+
+watch(conversationId, () => { void refreshBoundApp() })
 
 const assistantEmoji = computed(() => '✦')
 const agentColor = computed(() => colorOf(chat.agent?.agentCode || chat.agent?.name || ''))
@@ -713,6 +761,21 @@ onBeforeUnmount(() => {
             </svg>
             <span class="chat__workspace-fab-label">工作区</span>
           </button>
+          <!-- 应用预览悬浮按钮:会话/项目绑定了应用时出现 -->
+          <button
+            v-if="boundApp"
+            type="button"
+            class="chat__workspace-fab chat__app-fab"
+            :class="{ 'is-active': appPanelOpen }"
+            title="应用预览"
+            @click="appPanelOpen = !appPanelOpen"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="13" rx="2"/>
+              <path d="M3 8.5h18M8 20h8M12 17v3"/>
+            </svg>
+            <span class="chat__workspace-fab-label">应用</span>
+          </button>
           <ChatBody
             ref="bodyRef"
             :turns="turns"
@@ -832,6 +895,13 @@ onBeforeUnmount(() => {
       :project-id="pendingProjectId || activeSession?.projectId || null"
       :target-path="targetWorkspacePath"
       @close="workspaceOpen = false"
+    />
+    <AppPreviewPanel
+      ref="appPanelRef"
+      :visible="appPanelOpen"
+      :app="boundApp"
+      :session-id="conversationId"
+      @close="appPanelOpen = false"
     />
     <SettingsModal
       :visible="settingsOpen"
@@ -978,6 +1048,12 @@ onBeforeUnmount(() => {
   writing-mode: vertical-rl;
   text-orientation: mixed;
   line-height: 1;
+}
+
+/* 应用预览按钮:叠在工作区按钮上方 */
+.chat__app-fab {
+  top: calc(50% - 96px);
+  transform: none;
 }
 
 </style>

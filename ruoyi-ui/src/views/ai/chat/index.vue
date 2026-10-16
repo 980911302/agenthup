@@ -74,6 +74,21 @@
           </svg>
           <span class="chat__workspace-fab-label">工作区</span>
         </button>
+        <!-- 应用预览悬浮按钮:会话/项目绑定了应用时出现 -->
+        <button
+          v-if="boundApp"
+          type="button"
+          class="chat__workspace-fab chat__app-fab"
+          :class="{ 'is-active': appPanelOpen }"
+          title="应用预览"
+          @click="appPanelOpen = !appPanelOpen"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="13" rx="2"/>
+            <path d="M3 8.5h18M8 20h8M12 17v3"/>
+          </svg>
+          <span class="chat__workspace-fab-label">应用</span>
+        </button>
         <!-- 消息区（含空状态欢迎页插槽与回到最新按钮） -->
         <ChatBody
           ref="bodyRef"
@@ -178,6 +193,14 @@
       @close="workspaceVisible = false"
     />
 
+    <AppPreviewPanel
+      ref="appPanelRef"
+      :visible="appPanelOpen"
+      :app="boundApp"
+      :session-id="conversationId"
+      @close="appPanelOpen = false"
+    />
+
     <ProjectDialog
       :visible="projectDialogVisible"
       :project="editingProject"
@@ -219,6 +242,8 @@ import { listModelOptions } from '@/api/ai/model'
 import { listSkillOptions } from '@/api/ai/skill'
 import { uploadWorkspaceFile } from '@/api/ai/workspace'
 import { createProject, deleteProject, getProject, listProject, updateProject } from '@/api/ai/project'
+import { getAppBySession } from '@/api/ai/app'
+import AppPreviewPanel from './components/AppPreviewPanel.vue'
 import { useChatRun } from './composables/useChatRun'
 import { useSessions } from './composables/useSessions'
 import { useAgent } from './composables/useAgent'
@@ -256,6 +281,12 @@ const projectDialogVisible = ref(false)
 const editingProject = ref(null)
 const projectDetailLoading = ref(false)
 
+// 会话/项目绑定的应用:绑定存在时右侧出现预览面板(应用由搭建智能体在对话里创建,见 docs/应用模块.md)
+const boundApp = ref(null)
+const appPanelOpen = ref(false)
+const appPanelRef = ref(null)
+const autoOpenedAppKey = ref('')
+
 // ---------------------------------------------------------------------------
 // 持久化运行 composable：WebSocket 只负责订阅，页面断开不会终止 Agent。
 // 回调里引用的 sessionApi/workspace/meta/agent 在本函数之后才初始化，但事件都来自
@@ -278,6 +309,9 @@ const run = useChatRun({
     } else if (currentSessionId.value) {
       meta.loadContextUsage(currentSessionId.value, agent.agentId.value)
     }
+    // 智能体可能在本轮创建了应用或重新构建了产物:刷新绑定并重载预览
+    void refreshBoundApp()
+    if (appPanelOpen.value) appPanelRef.value?.reload()
   },
   onError: (err) => { proxy.$modal.msgError(err.message || '对话失败') },
   onEvent: (ev) => {
@@ -335,6 +369,43 @@ const activeProjectId = computed(() => pendingProjectId.value || activeSession.v
 const activeSessionTitle = computed(() =>
   activeSession.value?.title?.trim() || (sessionPersisted.value ? '未命名会话' : '新建对话')
 )
+
+/**
+ * 拉取当前会话(或其项目)绑定的应用。
+ * - 新会话未落库 / 未绑定 → 隐藏面板;
+ * - 首次发现绑定(多为智能体在对话里刚建完应用)→ 自动展开预览;
+ * - 每轮结束(onDone)复跑:工具新建应用或重新构建后都会刷新。
+ */
+async function refreshBoundApp() {
+  const sessionId = conversationId.value
+  if (!sessionId) {
+    boundApp.value = null
+    appPanelOpen.value = false
+    autoOpenedAppKey.value = ''
+    return
+  }
+  try {
+    // 新会话未落库时接口返回 null,不需要前端预判"会话是否存在"
+    const res = await getAppBySession(sessionId)
+    const app = res?.data || null
+    boundApp.value = app
+    if (!app) {
+      appPanelOpen.value = false
+      autoOpenedAppKey.value = ''
+      return
+    }
+    const key = sessionId + ':' + app.appId
+    if (autoOpenedAppKey.value !== key) {
+      autoOpenedAppKey.value = key
+      appPanelOpen.value = true
+    }
+  } catch {
+    // 拉不到就当没有绑定,不打扰对话
+    boundApp.value = null
+  }
+}
+
+watch(conversationId, () => { void refreshBoundApp() })
 
 /* ---- TracePanel 数据接线(取数逻辑移植自旧 EP 版 TracePanel,组件只渲染) ---- */
 const traceVisible = ref(false)
@@ -924,5 +995,11 @@ onMounted(() => {
   writing-mode: vertical-rl;
   text-orientation: mixed;
   line-height: 1;
+}
+
+/* 应用预览按钮:叠在工作区按钮上方 */
+.chat__app-fab {
+  top: calc(50% - 96px);
+  transform: none;
 }
 </style>

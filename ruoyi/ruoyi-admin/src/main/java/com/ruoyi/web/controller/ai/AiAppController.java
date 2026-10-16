@@ -55,6 +55,13 @@ public class AiAppController extends BaseController
         return success(aiAppService.openApp(appId, getUserId()));
     }
 
+    /** 当前会话(或其所属项目)绑定的应用;未绑定返回 data=null —— 聊天页据此显示右侧预览 */
+    @GetMapping("/by-session/{sessionId}")
+    public AjaxResult bySession(@PathVariable String sessionId)
+    {
+        return success(aiAppService.selectBoundApp(sessionId, getUserId()));
+    }
+
     /**
      * 预览静态资源(从应用工作区 app/dist 提供)。
      *

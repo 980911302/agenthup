@@ -133,6 +133,14 @@ public class AiAppServiceImpl implements IAiAppService
     }
 
     @Override
+    public AiApp selectBoundApp(String sessionId, Long userId)
+    {
+        // 会话还不存在(新对话未发送)不需要报错:聊天页只想知道"有没有绑定应用"
+        AiChatSession session = sessionAccessGuard.requireOwnedIfExists(sessionId, userId, false);
+        return session == null ? null : findBound(session);
+    }
+
+    @Override
     public List<AiApp> selectMyAppList(Long userId, AiApp query)
     {
         AiApp condition = query == null ? new AiApp() : query;

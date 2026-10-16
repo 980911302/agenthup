@@ -31,6 +31,12 @@ public interface IAiAppService
     /** 按 ID 查未删应用,无则返回 null */
     AiApp selectAiAppById(Long appId);
 
+    /**
+     * 按会话解析**已绑定**的应用(只查不建):会话挂项目查项目绑定,否则查会话绑定。
+     * 会话不存在或未绑定都返回 null —— 聊天页用它决定是否显示右侧应用预览。
+     */
+    AiApp selectBoundApp(String sessionId, Long userId);
+
     /** 我的应用列表(强制归属当前用户;名称模糊查询) */
     List<AiApp> selectMyAppList(Long userId, AiApp query);
 

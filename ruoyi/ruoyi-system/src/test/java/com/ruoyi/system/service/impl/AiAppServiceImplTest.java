@@ -268,6 +268,24 @@ class AiAppServiceImplTest
     }
 
     @Test
+    void selectBoundAppReturnsAppOrNull() throws Exception
+    {
+        // 会话不存在(新对话未发送)→ null,不报错
+        when(sessionAccessGuard.requireOwnedIfExists("missing", USER_ID, false)).thenReturn(null);
+        assertNull(service.selectBoundApp("missing", USER_ID));
+
+        // 会话挂项目 → 查项目绑定
+        when(sessionAccessGuard.requireOwnedIfExists(SESSION_ID, USER_ID, false)).thenReturn(session(9L, "考勤系统"));
+        when(appMapper.selectAiAppByProjectId(9L)).thenReturn(app(5L));
+        assertEquals(5L, service.selectBoundApp(SESSION_ID, USER_ID).getAppId());
+        verify(appMapper, never()).selectAiAppBySessionId(any());
+
+        // 未绑定 → null
+        when(appMapper.selectAiAppByProjectId(9L)).thenReturn(null);
+        assertNull(service.selectBoundApp(SESSION_ID, USER_ID));
+    }
+
+    @Test
     void myAppListForcesOwnerCondition()
     {
         when(appMapper.selectAiAppList(any())).thenReturn(java.util.List.of());
