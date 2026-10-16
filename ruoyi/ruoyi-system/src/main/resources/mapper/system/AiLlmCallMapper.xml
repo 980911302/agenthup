@@ -101,6 +101,27 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
          where session_id = #{sessionId}
     </select>
 
+    <!-- 「本会话总 Token」的口径:直接从 ai_llm_call 汇总。
+         为什么不用 ai_chat_session / ai_chat_session_agent:
+           ① 那两张表要等一轮收尾(recordTokenUsage)才更新,而上下文面板是**轮询**的,
+              所以正在跑的这一轮里它们还是上一轮的值;会话首轮更是 0;
+           ② 删会话时 purgeDb() 会清掉 ai_chat_session_agent(会话行只软删),
+              明细表直接归零,而 ai_llm_call 按设计保留(「Token 已真实消耗,
+              删除会话不应抹掉计量历史」)。
+         ai_llm_call 是每次 LLM 调用写一行,上面两个场景都准确。
+         另外命中率(sumCacheTokensBySession)读的也是这张表,同源才能对得上。 -->
+    <select id="sumTokensBySession" resultType="map">
+        select
+            ifnull(sum(case when ifnull(total_tokens, 0) &gt; 0
+                            then total_tokens
+                            else ifnull(prompt_tokens, 0) + ifnull(completion_tokens, 0) end), 0) as totalTokens,
+            ifnull(sum(ifnull(prompt_tokens, 0)), 0)     as promptTokens,
+            ifnull(sum(ifnull(completion_tokens, 0)), 0) as completionTokens,
+            count(1)                                     as callCount
+        from ai_llm_call
+         where session_id = #{sessionId}
+    </select>
+
     <select id="selectOverview" resultType="map">
         select
             ifnull(sum(total_tokens), 0)      as totalTokens,
