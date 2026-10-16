@@ -17,11 +17,8 @@ ENV TZ=Asia/Shanghai \
     SPRING_PROFILES_ACTIVE="druid,prod" \
     PATH="/opt/nodejs/bin:$PATH" \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
-    PLAYWRIGHT_DOWNLOAD_HOST=https://registry.npmmirror.com/-/binary/playwright \
     CHROMIUM_PATH=/usr/local/bin/chromium \
     PIP_NO_CACHE_DIR=1 \
-    PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple \
-    NPM_CONFIG_REGISTRY=https://registry.npmmirror.com \
     DEBIAN_FRONTEND=noninteractive
 
 WORKDIR /app
@@ -57,18 +54,19 @@ ARG ALL_PROXY
 #    两边看到的根本不是同一个工作区。详见 ai/tool-mcp-server/README.md §集成主应用。
 # ============================================================
 
-# apt 走国内源 + 强制 IPv4。
-# 换源:base 是 arm64,默认 ports.ubuntu.com 单线程仅 66 kB/s。
-# ForceIPv4:容器带宽其实有 20 MB/s,但每条请求要等 ~10s(IPv6 探测超时后回退),
-# apt 全链几百次请求,叠加起来就是几十分钟。同时收敛索引源到 4 条。
+# apt 走官方源 + 代理。
+#
+# 关键取舍:这台机器的代理是 VPN(Clash),所以
+#   国际源 经代理 = 快(实测 MCR 0.6s、npm 1.6s、Playwright CDN 3.8 MB/s)
+#   国内源 经代理 = 慢(阿里云 apt 只有 330 kB/s,等于出国再回国双跳)
+# 因此有代理时应该用**官方源**,而不是国内镜像。
+# apt 显式写死代理,不依赖环境变量探测(小写 http_proxy 的识别各家工具不一致)。
+ARG APT_PROXY
 RUN set -eux; \
-    printf 'Acquire::ForceIPv4 "true";\nAcquire::Retries "3";\nAcquire::http::Timeout "60";\nAcquire::https::Timeout "60";\nAcquire::Languages "none";\n' > /etc/apt/apt.conf.d/99network; \
-    printf '%s\n' \
-      'deb https://mirrors.aliyun.com/ubuntu-ports jammy main universe' \
-      'deb https://mirrors.aliyun.com/ubuntu-ports jammy-updates main universe' \
-      'deb https://mirrors.aliyun.com/ubuntu-ports jammy-security main universe' \
-      > /etc/apt/sources.list; \
-    rm -f /etc/apt/sources.list.d/*; \
+    printf 'Acquire::Retries "3";\nAcquire::http::Timeout "120";\nAcquire::https::Timeout "120";\nAcquire::Languages "none";\n' > /etc/apt/apt.conf.d/99network; \
+    if [ -n "${APT_PROXY:-}" ]; then \
+      printf 'Acquire::http::Proxy "%s";\nAcquire::https::Proxy "%s";\n' "$APT_PROXY" "$APT_PROXY" > /etc/apt/apt.conf.d/99proxy; \
+    fi; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       ca-certificates curl wget gnupg git unzip zip xz-utils file \
@@ -79,7 +77,7 @@ RUN set -eux; \
 
 # Node.js 22 + pnpm。
 # 应用模板 app-templates/react-app 要求 Node >= 20.19,自检脚本 check.sh 走 pnpm。
-# 走阿里云的 nodejs-release 发行包,不引 NodeSource 的境外 apt 源。
+# 走官方 nodejs.org(经代理快);不用 NodeSource 的 apt 源,少引一个境外仓库。
 ARG NODE_VERSION=22.11.0
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
@@ -88,7 +86,7 @@ RUN set -eux; \
       arm64) narch=arm64 ;; \
       *) echo "✗ 不支持的架构: $arch"; exit 1 ;; \
     esac; \
-    curl -fsSL "https://mirrors.aliyun.com/nodejs-release/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${narch}.tar.xz" -o /tmp/node.tar.xz; \
+    curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${narch}.tar.xz" -o /tmp/node.tar.xz; \
     mkdir -p /opt/nodejs; \
     tar -xJf /tmp/node.tar.xz -C /opt/nodejs --strip-components=1; \
     rm -f /tmp/node.tar.xz; \
@@ -122,7 +120,7 @@ RUN npm i -g playwright@latest \
 #   PyMuPDF / pdfplumber / poppler-utils  文本型 PDF 读取
 #   markitdown                            HTML/EPUB/邮件/音频转 Markdown
 #   tesseract-ocr + chi-sim               扫描件 OCR(含简体中文)
-# pip 走清华源(实测 20 MB/s),不走境外 PyPI。
+# pip 走官方 PyPI(经代理快,与 apt 同理不要绕国内镜像)。
 #
 # TODO(体积/时间):LibreOffice(--headless,版式保真转换 + 渲染检查)与 pandoc
 # 未装,共约 350MB,本机 apt 取数只有 ~260 kB/s,单独补装要十几分钟。
