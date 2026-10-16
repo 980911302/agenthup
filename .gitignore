@@ -84,3 +84,12 @@ extension/pnpm-lock.yaml
 .commandcode/
 .workbuddy/
 .zcode/
+
+# 部署栈的「部署机本地」文件，绝不入库。
+# 第 75 行的 /.env 带前导斜杠，只锚定仓库根，管不到子目录里的部署栈 —— 所以这里单独列：
+#   .env                      含 POSTGRES_PASSWORD / APP_DATA_JWT_SECRET 等密钥
+#                             （模板是各栈的 .env.example）
+#   docker-compose.override.yml  按部署机接线（如接入 1panel-network），
+#                             文件头自己也写着「部署机专用(不入库)」（模板是 docker-compose.yml）
+deploy/**/.env
+docker-compose.override.yml
