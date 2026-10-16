@@ -11,6 +11,7 @@ ENV TZ=Asia/Shanghai \
     LANG=C.UTF-8 \
     JAVA_OPTS="-Xms512m -Xmx1024m -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom" \
     SPRING_PROFILES_ACTIVE="druid,prod" \
+    PATH="/opt/nodejs/bin:$PATH" \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     PLAYWRIGHT_DOWNLOAD_HOST=https://registry.npmmirror.com/-/binary/playwright \
     CHROMIUM_PATH=/usr/local/bin/chromium \
@@ -22,17 +23,18 @@ ENV TZ=Asia/Shanghai \
 WORKDIR /app
 
 # ------------------------------------------------------------
-# 构建期代理(可选,只在 build 阶段生效,不进运行镜像)
+# 构建期代理(默认不要用,留作应急)
 #
-# GitHub 与 registry.npmjs.org 直连会超时/报 HTTP2 framing error,
-# 需要走宿主机的 Clash/mihomo(HTTP 代理 127.0.0.1:7897):
+# 本 Dockerfile 已把 apt / npm / Playwright / pip 全指向国内源,构建**不需要代理**。
+# 反而要注意:一旦设了 HTTP_PROXY,apt 打 mirrors.aliyun.com 也会被 Clash 绕到境外
+# 再回来 —— 实测同一个 fonts-noto-cjk 包,直连 6.35 MB/s,走代理后整层要 530s。
+# 所以下面的代理参数默认不传;只在需要访问境外(如 GitHub)时才用,
+# 且务必把国内镜像加进 NO_PROXY:
 #   docker build --build-arg HTTP_PROXY=http://host.docker.internal:7897 \
 #                --build-arg HTTPS_PROXY=http://host.docker.internal:7897 \
-#                --build-arg NO_PROXY=localhost,127.0.0.1,::1 ...
+#                --build-arg NO_PROXY=localhost,127.0.0.1,::1,mirrors.aliyun.com,registry.npmmirror.com,pypi.tuna.tsinghua.edu.cn ...
 # Docker 会自动补齐 http_proxy/https_proxy 小写形式(BuildKit 对这几个
 # 预定义 ARG 特殊处理,不会写进镜像 config)。
-# 注意:代理对 npm / Playwright CDN 提升明显(实测 20s 超时 → 1.6s),
-# 但对 apt 提升有限 —— apt 的瓶颈已用国内镜像解决,见下一步。
 # ------------------------------------------------------------
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
@@ -85,6 +87,10 @@ RUN set -eux; \
 # 应用模板 app-templates/react-app 要求 Node >= 20.19,自检脚本 check.sh 走 pnpm。
 # 用阿里云的 nodejs-release 发行包直装,不再引 NodeSource 的 apt 源
 # (那是境外主机,装了还得为它单开一条代理路径)。
+#
+# 装在 /opt/nodejs 并靠顶部的 ENV PATH 暴露,不做逐个软链 ——
+# 只软链 node/npm/npx 的话,`npm i -g pnpm` 装出来的 pnpm 落在 /opt/nodejs/bin
+# 而那个目录不在 PATH 上,下一步 `pnpm -v` 直接 exit 127。
 ARG NODE_VERSION=22.11.0
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
@@ -97,9 +103,9 @@ RUN set -eux; \
     mkdir -p /opt/nodejs; \
     tar -xJf /tmp/node.tar.xz -C /opt/nodejs --strip-components=1; \
     rm -f /tmp/node.tar.xz; \
-    for b in node npm npx corepack; do ln -sf "/opt/nodejs/bin/$b" "/usr/local/bin/$b"; done; \
+    node -v; \
     npm i -g pnpm@10; \
-    node -v; pnpm -v; \
+    pnpm -v; \
     rm -rf /root/.npm
 
 # Chromium。
