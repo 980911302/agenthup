@@ -239,6 +239,14 @@ public class AgentContextFactory
         tools.addAll(resolveSkillTool(agent.getSkillIds(), sessionId, agent.getAgentId(), ownerCode, eventSink, operator));
         // 绑定了知识库时自动装配 searchKnowledge(带出处的向量检索)。
         tools.addAll(resolveKnowledgeTool(agent, sessionId, agent.getAgentId(), ownerCode, eventSink, operator));
+        // 同名工具去重:同一能力可能既被智能体显式绑定(ai_tool 里的内置 captureScreenshot),
+        // 又被装配期动态生成一个。Spring AI 的 ToolCallingChatOptions 见到重名会直接抛
+        // IllegalStateException,整轮对话在发出请求前就失败 —— 交给装配期收口才不依赖配置正确。
+        List<String> droppedTools = dropDuplicateToolNames(tools);
+        if (!droppedTools.isEmpty())
+        {
+            log.warn("装配期发现同名工具,已丢弃后出现的:agentId={} names={}", agent.getAgentId(), droppedTools);
+        }
         if (withMemory)
         {
             tools.addAll(resolveChannelTools(overrides, sessionId, runId, agent.getAgentId(),
@@ -560,6 +568,42 @@ public class AgentContextFactory
 
     /** 声明渠道工具的端类型:浏览器的工具是「读网页」,桌面端的工具是「操作界面」。 */
     private static final String CHANNEL_CLIENT_BROWSER = "browser_ext";
+
+    /**
+     * 按工具名去重:保留先装配的,移除其后的重名工具,返回被移除的名字。
+     *
+     * <p>典型冲突:内置执行型工具 {@code captureScreenshot} 能被显式绑定到智能体上
+     * (ai_tool → Registry),装配期又会无条件动态生成一个(见 {@link #resolveScreenshotTool});
+     * 两者同名会让 Spring AI 的 {@code ToolCallingChatOptions#validateToolCallbacks}
+     * 抛 {@code Multiple tools with the same name} —— 工具名是模型的唯一入口,重名无法区分,
+     * 装配期直接丢掉后者比要求配置永远正确更可靠(与渠道工具撞名时跳过并告警同口径)。
+     */
+    static List<String> dropDuplicateToolNames(List<ToolCallback> tools)
+    {
+        List<String> dropped = new ArrayList<>();
+        if (tools == null || tools.size() < 2)
+        {
+            return dropped;
+        }
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (java.util.Iterator<ToolCallback> it = tools.iterator(); it.hasNext(); )
+        {
+            ToolCallback callback = it.next();
+            org.springframework.ai.tool.definition.ToolDefinition definition =
+                    callback == null ? null : callback.getToolDefinition();
+            String name = definition == null ? null : definition.name();
+            if (!StringUtils.hasText(name))
+            {
+                continue;
+            }
+            if (!seen.add(name))
+            {
+                it.remove();
+                dropped.add(name);
+            }
+        }
+        return dropped;
+    }
 
     /** 客户端是否已声明了可取代该服务端工具的等价能力。 */
     private boolean supersededByClient(AgentRunOverrides overrides, String serverToolName)
