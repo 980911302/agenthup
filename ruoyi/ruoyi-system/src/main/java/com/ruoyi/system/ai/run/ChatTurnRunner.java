@@ -723,6 +723,8 @@ public class ChatTurnRunner
      * 见 {@code OpenAiChatModel.lambda$internalStream$5},与 finishReason/refusal/annotations 同一批写入。
      * Spring AI 没有为这个 key 暴露常量,只能写字面量;跨版本变动的风险由后面几个兜底 key 兜着。
      * 曾因为只找 snake_case 而一次都没命中,思考功能整条链路空转。
+     * Cline 把同一段文字放在 {@code delta.reasoning} 而不是 {@code reasoning_content},
+     * 由 {@link com.ruoyi.system.ai.ReasoningSseNormalizer} 在进 Spring AI 之前抄过去。
      */
     public static String extractReasoning(AssistantMessage msg)
     {

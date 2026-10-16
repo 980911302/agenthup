@@ -212,7 +212,8 @@ public class ChatModelFactory
             .baseUrl(OpenAiCompatibleEndpoint.baseUrl(channel.getBaseUrl()))
             .completionsPath(OpenAiCompatibleEndpoint.completionsPath(channel.getBaseUrl()))
             .apiKey(apiKey)
-            .webClientBuilder(cacheUsageProbe.decorate(WebClient.builder()))
+            .webClientBuilder(cacheUsageProbe.decorate(WebClient.builder())
+                    .filter(ReasoningSseNormalizer.filter()))
             .build();
         // streamUsage(true) -> 请求带 stream_options.include_usage=true，流式末包返回真实 usage
         OpenAiChatOptions options = OpenAiChatOptions.builder()
