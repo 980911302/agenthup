@@ -12,20 +12,27 @@ ENV TZ=Asia/Shanghai \
     JAVA_OPTS="-Xms512m -Xmx1024m -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom" \
     SPRING_PROFILES_ACTIVE="druid,prod" \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    PLAYWRIGHT_DOWNLOAD_HOST=https://registry.npmmirror.com/-/binary/playwright \
     CHROMIUM_PATH=/usr/local/bin/chromium \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple \
+    NPM_CONFIG_REGISTRY=https://registry.npmmirror.com \
+    DEBIAN_FRONTEND=noninteractive
 
 WORKDIR /app
 
 # ------------------------------------------------------------
 # 构建期代理(可选,只在 build 阶段生效,不进运行镜像)
 #
-# 构建机直连 registry.npmjs.org 会超时(实测 20s 无响应),
-# ports.ubuntu.com 也只有 ~46 kB/s。走宿主机的 Clash/mihomo:
+# GitHub 与 registry.npmjs.org 直连会超时/报 HTTP2 framing error,
+# 需要走宿主机的 Clash/mihomo(HTTP 代理 127.0.0.1:7897):
 #   docker build --build-arg HTTP_PROXY=http://host.docker.internal:7897 \
 #                --build-arg HTTPS_PROXY=http://host.docker.internal:7897 \
 #                --build-arg NO_PROXY=localhost,127.0.0.1,::1 ...
-# BuildKit 对这几个预定义 ARG 有特殊处理,不会留在镜像 config 里。
+# Docker 会自动补齐 http_proxy/https_proxy 小写形式(BuildKit 对这几个
+# 预定义 ARG 特殊处理,不会写进镜像 config)。
+# 注意:代理对 npm / Playwright CDN 提升明显(实测 20s 超时 → 1.6s),
+# 但对 apt 提升有限 —— apt 的瓶颈已用国内镜像解决,见下一步。
 # ------------------------------------------------------------
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
@@ -46,30 +53,66 @@ ARG ALL_PROXY
 #    两边看到的根本不是同一个工作区。详见 ai/tool-mcp-server/README.md §集成主应用。
 # ============================================================
 
-# 基础工具 + 中文字体。
-# 字体不是可选项:缺 CJK 字体时 chromium 截图和 LibreOffice 渲染出的中文全是方框,
-# 「渲染检查」等于没做。
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# 换国内 apt 源 + 基础工具 + 中文字体。
+#
+# 换源是刚需:base 镜像是 arm64,默认指向 ports.ubuntu.com,实测单线程 66 kB/s,
+# 而 --with-deps / LibreOffice 那几步要下 700MB+,不换源构建要一小时起步。
+# 阿里云 ubuntu-ports 实测 6.35 MB/s(约 100 倍)。
+#
+# 字体同样不是可选项:缺 CJK 字体时 chromium 截图和 LibreOffice 渲染出的中文
+# 全是方框,「渲染检查」等于没做。
+RUN set -eux; \
+    sed -i \
+      -e 's|http://ports.ubuntu.com/ubuntu-ports|https://mirrors.aliyun.com/ubuntu-ports|g' \
+      -e 's|http://archive.ubuntu.com/ubuntu|https://mirrors.aliyun.com/ubuntu|g' \
+      -e 's|http://security.ubuntu.com/ubuntu|https://mirrors.aliyun.com/ubuntu|g' \
+      /etc/apt/sources.list; \
+    if [ -d /etc/apt/sources.list.d ]; then \
+      sed -i \
+        -e 's|http://ports.ubuntu.com/ubuntu-ports|https://mirrors.aliyun.com/ubuntu-ports|g' \
+        -e 's|http://archive.ubuntu.com/ubuntu|https://mirrors.aliyun.com/ubuntu|g' \
+        -e 's|http://security.ubuntu.com/ubuntu|https://mirrors.aliyun.com/ubuntu|g' \
+        /etc/apt/sources.list.d/* 2>/dev/null || true; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
       ca-certificates curl wget gnupg git unzip zip xz-utils file \
-      fonts-noto-cjk fonts-noto-color-emoji \
-    && rm -rf /var/lib/apt/lists/*
+      fonts-noto-cjk fonts-noto-color-emoji; \
+    rm -rf /var/lib/apt/lists/*
 
 # Node.js 22 + pnpm。
+#
 # 应用模板 app-templates/react-app 要求 Node >= 20.19,自检脚本 check.sh 走 pnpm。
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
- && apt-get install -y --no-install-recommends nodejs \
- && npm i -g pnpm@10 \
- && rm -rf /var/lib/apt/lists/* /root/.npm
+# 用阿里云的 nodejs-release 发行包直装,不再引 NodeSource 的 apt 源
+# (那是境外主机,装了还得为它单开一条代理路径)。
+ARG NODE_VERSION=22.11.0
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) narch=x64 ;; \
+      arm64) narch=arm64 ;; \
+      *) echo "✗ 不支持的架构: $arch"; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://mirrors.aliyun.com/nodejs-release/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${narch}.tar.xz" -o /tmp/node.tar.xz; \
+    mkdir -p /opt/nodejs; \
+    tar -xJf /tmp/node.tar.xz -C /opt/nodejs --strip-components=1; \
+    rm -f /tmp/node.tar.xz; \
+    for b in node npm npx corepack; do ln -sf "/opt/nodejs/bin/$b" "/usr/local/bin/$b"; done; \
+    npm i -g pnpm@10; \
+    node -v; pnpm -v; \
+    rm -rf /root/.npm
 
 # Chromium。
+#
 # 用 Playwright 自带的构建:产物节点是 arm64,google-chrome-stable 没有 Linux arm64 版,
 # 而 Ubuntu 22.04 的 chromium-browser 只是个 snap 壳,容器内不可用。
+# 浏览器包走 npmmirror(见 PLAYWRIGHT_DOWNLOAD_HOST),不然要下 190MB+。
 # 软链成 chromium 挂上 PATH,供 ScreenshotToolCallback.resolveBrowser() 的 which 命中
 # (也可用 CHROMIUM_PATH 指定,这里两者都给上做双保险)。
 #
 # 注意找的是 `*/chrome-linux/chrome`(完整 chromium),不是 `chromium_headless_shell-*`
 # 里的 `headless_shell`:ScreenshotToolCallback 传的是 `--headless=new`,需要完整版。
-# Playwright 版本升级会改目录名,所以这里不做硬编码,找不到就打印目录树直接失败,
+# Playwright 升级会改目录名,所以不做硬编码,找不到就打印目录树直接失败,
 # 而不是留个空软链到运行时才炸。
 RUN npm i -g playwright@latest \
  && playwright install --with-deps chromium \
@@ -84,6 +127,7 @@ RUN npm i -g playwright@latest \
  && rm -rf /root/.npm
 
 # 「通用文件处理」技能(ai_skill.skill_code='code')所需的解析器与渲染器。
+#
 # 该技能的规程写明「不安装依赖…除非用户已授权」,所以这些必须预装进镜像,
 # 否则技能里那张工具对照表整列都落空:
 #   python-docx / openpyxl / python-pptx  Office 三件套读写
@@ -93,16 +137,17 @@ RUN npm i -g playwright@latest \
 #   tesseract-ocr + chi-sim               扫描件 OCR(含简体中文)
 # 刻意不装 Docling / Marker:会拉入 torch,镜像再涨 2~3GB,
 # 而该技能的降级规则允许用 PyMuPDF / pdfplumber 顶上。
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
       python3 python3-pip python3-venv \
       poppler-utils pandoc \
       libreoffice-writer libreoffice-calc libreoffice-impress \
       tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
-    && rm -rf /var/lib/apt/lists/* \
-    && pip3 install --no-cache-dir \
-         python-docx openpyxl python-pptx PyMuPDF pdfplumber \
-         "markitdown[docx,pptx,xlsx,pdf]" \
-    && ln -sf /usr/bin/python3 /usr/local/bin/python
+ && rm -rf /var/lib/apt/lists/* \
+ && pip3 install --no-cache-dir \
+      python-docx openpyxl python-pptx PyMuPDF pdfplumber \
+      "markitdown[docx,pptx,xlsx,pdf]" \
+ && ln -sf /usr/bin/python3 /usr/local/bin/python
 
 # Spring Boot fat jar(由 mvn package 在 ruoyi/ruoyi-admin/target/ 下产出)
 COPY ruoyi/ruoyi-admin/target/ruoyi-admin.jar /app/app.jar
