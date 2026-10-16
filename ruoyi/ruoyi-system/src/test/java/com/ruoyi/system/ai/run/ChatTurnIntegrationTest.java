@@ -430,6 +430,14 @@ class ChatTurnIntegrationTest
         }
 
         @Override
+        public Map<String, Object> sumTokensBySession(String sessionId)
+        {
+            // 空 map → buildSpend 走「没有明细就退回会话表累计值」的兜底分支,
+            // 与本测试注入的会话行口径一致。
+            return Map.of();
+        }
+
+        @Override
         public Map<String, Object> selectOverview(java.util.Date since)
         {
             return Map.of();
