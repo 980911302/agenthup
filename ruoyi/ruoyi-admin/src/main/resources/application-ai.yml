@@ -133,6 +133,37 @@ ruoyi:
     app:
       template-root: ./agent-java/ai/app-templates
 
+      # ----------------------------------------------------------
+      # 应用发布(绑定 com.ruoyi.system.ai.app.AiAppPublishProperties)
+      #
+      # 发布 = 把构建产物(app/dist)复制到 {root}/{域名}/,由网关域名
+      # ({前缀}.{domain-suffix})反代回本服务的 /ai/app/site/** 提供静态文件。
+      # 网关侧只需一次性配一个泛域名站点 + 泛域名证书(步骤见 docs/应用模块.md §「发布」),
+      # 之后每次发布不再动 nginx、不再签证书。
+      #
+      # 默认关:没配网关的环境不要暴露这个入口;开启前先确认 root 指向的是
+      # 与 workspace-root 同一块持久盘,且网关站点已就绪。
+      # ----------------------------------------------------------
+      publish:
+        enabled: ${AI_APP_PUBLISH_ENABLED:false}
+        # 发布根目录;每个域名一个子目录({root}/{域名}/),发布时整目录替换
+        root: ${AI_APP_PUBLISH_ROOT:./agent-java/ai/published}
+        # 固定域名后缀:用户只填前缀,完整域名 = {前缀}.{domain-suffix}
+        domain-suffix: ${AI_APP_PUBLISH_DOMAIN_SUFFIX:zhanglinlin.top}
+        # 对外协议(网关已配 HTTPS 证书时保持 https)
+        public-scheme: ${AI_APP_PUBLISH_PUBLIC_SCHEME:https}
+        # 单用户最多发布的域名数(重新发布同一域名不占新配额)
+        max-per-user: ${AI_APP_PUBLISH_MAX_PER_USER:5}
+        min-subdomain-length: 3
+        max-subdomain-length: 40
+        # 保留前缀(逗号分隔);留空则用代码里的默认清单(www/admin/api/oauth2/...)
+        # reserved-subdomains: www,admin,api,oauth2
+        # 发布后从网关探一次 HTTPS(带 SNI 与证书域名校验),结论写进台账 verify_status/message。
+        # verify-base-url 填网关内网地址(平台机 NAT 后面,探公网域名常不通),留空=跳过探测。
+        verify-enabled: ${AI_APP_PUBLISH_VERIFY_ENABLED:true}
+        verify-base-url: ${AI_APP_PUBLISH_VERIFY_BASE_URL:}
+        verify-timeout-ms: 3000
+
 # AI 会话上下文文件存储
 ai:
   chat:

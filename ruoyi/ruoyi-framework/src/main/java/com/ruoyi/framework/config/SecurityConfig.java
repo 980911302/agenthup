@@ -127,6 +127,10 @@ public class SecurityConfig
                     // 凭证是 URL 里的短时票据（10 分钟、绑定单个应用，校验在 AiAppPreviewService）；
                     // 响应带 CSP sandbox，即使被直接打开也在不透明源里运行
                     .requestMatchers("/ai/app/preview/**").permitAll()
+                    // 已发布应用站点：公网域名（{前缀}.zhanglinlin.top）经网关反代到本服务，
+                    // 浏览器不会带 Authorization 头。凭证就是域名本身——只有「已发布且未下线」
+                    // 的域名能命中站点（AiAppPublishServiceImpl 按 Host 反查台账），未命中一律 404。
+                    .requestMatchers("/ai/app/site", "/ai/app/site/**").permitAll()
                     // 知识库上传目录禁止静态匿名访问（须在 /profile/** permitAll 之前；下载走受控 API）
                     .requestMatchers("/profile/upload/kb/**").denyAll()
                     // 静态资源，可匿名访问

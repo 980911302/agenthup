@@ -55,7 +55,8 @@ class AiAppPreviewServiceTest
         when(redisTemplate.opsForValue()).thenReturn(valueOps);
         appMapper = mock(AiAppMapper.class);
         workspaceScopeService = mock(WorkspaceScopeService.class);
-        service = new AiAppPreviewService(redisTemplate, appMapper, workspaceScopeService, new AiToolProperties());
+        service = new AiAppPreviewService(redisTemplate, appMapper,
+                new AppBuildDirResolver(workspaceScopeService, new AiToolProperties()));
     }
 
     @Test

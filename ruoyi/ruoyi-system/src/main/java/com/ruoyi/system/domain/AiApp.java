@@ -50,6 +50,12 @@ public class AiApp extends BaseEntity
     /** 删除标志(0存在 2删除) */
     private String delFlag;
 
+    /**
+     * 发布台账(非表字段):仅列表接口回填,用于「我的应用」页显示是否已发布及对外地址。
+     * 未发布为 null。
+     */
+    private AiAppPublish publish;
+
     public Long getAppId()
     {
         return appId;
@@ -148,6 +154,16 @@ public class AiApp extends BaseEntity
     public void setDelFlag(String delFlag)
     {
         this.delFlag = delFlag;
+    }
+
+    public AiAppPublish getPublish()
+    {
+        return publish;
+    }
+
+    public void setPublish(AiAppPublish publish)
+    {
+        this.publish = publish;
     }
 
     @Override

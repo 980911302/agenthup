@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { openApp } from '../api/app'
+import { openApp, getAppPublish, publishApp, unpublishApp } from '../api/app'
+import { toast, confirmDanger } from '@agenthub-cloud/ui'
 
 /**
  * 会话/项目绑定应用的右侧预览面板。
@@ -83,6 +84,87 @@ watch(() => [props.visible, props.app?.appId], ([visible]) => {
   if (visible) void loadPreview()
 }, { immediate: true })
 
+/* ==========================================================================
+   发布:把构建产物(app/dist)发到公网域名,域名只填前缀,后缀由服务端配置下发
+   ========================================================================== */
+const publishOpen = ref(false)
+const publishLoading = ref(false)
+const publishing = ref(false)
+const unpublishing = ref(false)
+const publishRecord = ref(null)
+const publishSuffix = ref('')
+const publishDomain = ref('')
+
+function openPublish() {
+  const appId = props.app?.appId
+  if (!appId) return
+  publishOpen.value = true
+  publishLoading.value = true
+  publishRecord.value = props.app?.publish || null
+  publishDomain.value = props.app?.publish?.subdomain || ''
+  getAppPublish(appId).then(res => {
+    publishRecord.value = res?.data || null
+    if (res?.publishSuffix) publishSuffix.value = res.publishSuffix
+    if (!publishDomain.value && publishRecord.value?.subdomain) {
+      publishDomain.value = publishRecord.value.subdomain
+    }
+  }).catch(() => {}).finally(() => { publishLoading.value = false })
+}
+
+function closePublish() {
+  publishOpen.value = false
+  publishRecord.value = null
+  publishDomain.value = ''
+}
+
+async function doPublish() {
+  const appId = props.app?.appId
+  const domain = (publishDomain.value || '').trim()
+  if (!appId) return
+  if (!domain) {
+    toast('请填写域名前缀(例如 my-notes)')
+    return
+  }
+  publishing.value = true
+  try {
+    const res = await publishApp(appId, domain)
+    publishRecord.value = res?.data || null
+    toast('已发布:' + (publishRecord.value?.entryUrl || ''))
+    if (publishRecord.value?.verifyStatus === 'FAILED') {
+      toast(publishRecord.value.message || '已发布,但网关探测未通过')
+    }
+  } catch (error) {
+    toast(error?.msg || '发布失败')
+  } finally {
+    publishing.value = false
+  }
+}
+
+async function doUnpublish() {
+  const appId = props.app?.appId
+  if (!appId) return
+  const ok = await confirmDanger('下线发布', '下线后该域名立即不可访问,且域名会释放给其他应用使用。确定下线?',
+    { okLabel: '下线', cancelLabel: '取消' })
+  if (!ok) return
+  unpublishing.value = true
+  try {
+    const res = await unpublishApp(appId)
+    toast('已下线:' + (res?.data?.domain || ''))
+    publishRecord.value = null
+    publishDomain.value = ''
+  } catch (error) {
+    toast(error?.msg || '下线失败')
+  } finally {
+    unpublishing.value = false
+  }
+}
+
+function copyEntryUrl() {
+  const url = publishRecord.value?.entryUrl
+  if (!url) return
+  navigator.clipboard?.writeText(url).then(() => toast('已复制:' + url)).catch(() => toast('复制失败,请手动复制'))
+}
+
 onMounted(() => window.addEventListener('message', onMessage))
 onBeforeUnmount(() => window.removeEventListener('message', onMessage))
 
@@ -98,6 +180,7 @@ defineExpose({ reload })
         <span class="app-preview__badge">预览</span>
       </div>
       <div class="app-preview__actions">
+        <button type="button" class="app-preview__btn" title="发布到公网域名" @click="openPublish">发布</button>
         <button type="button" class="app-preview__btn" title="重新加载预览(代码改过后需先重新构建)" @click="reload">刷新</button>
         <button type="button" class="app-preview__btn" title="收起预览" @click="emit('close')">收起</button>
       </div>
@@ -115,6 +198,66 @@ defineExpose({ reload })
         @load="onFrameLoad"
       ></iframe>
       <div v-else class="app-preview__loading">正在准备预览…</div>
+    </div>
+
+    <!-- 发布弹层:留在预览面板内(桌面端没有全局弹窗容器,操作与预览同屏更好对照) -->
+    <div v-if="publishOpen" class="publish" @click.self="closePublish">
+      <section class="publish__card">
+        <header class="publish__head">
+          <strong>发布应用</strong>
+          <button type="button" class="publish__close" @click="closePublish">✕</button>
+        </header>
+        <div class="publish__body">
+          <p v-if="publishLoading" class="publish__tip">正在读取发布状态…</p>
+          <label class="publish__label" for="publish-domain">域名前缀</label>
+          <div class="publish__input">
+            <input
+              id="publish-domain"
+              v-model="publishDomain"
+              class="publish__field"
+              placeholder="my-notes"
+              maxlength="40"
+              :disabled="publishing"
+              @keyup.enter="doPublish"
+            />
+            <span class="publish__suffix">.{{ publishSuffix }}</span>
+          </div>
+          <p class="publish__tip">
+            只能用英文小写字母、数字和连字符(不能用中文),长度 3~40。
+            <template v-if="publishDomain">发布后访问 <b>https://{{ publishDomain }}.{{ publishSuffix }}/</b></template>
+          </p>
+          <p class="publish__tip publish__tip--dim">
+            发布的是当前构建产物(app/dist):代码改过后先让智能体执行 <code>sh check.sh build</code>,再发布一次覆盖线上内容。
+          </p>
+
+          <div v-if="publishRecord" class="publish__record">
+            <div class="publish__row">
+              <span class="publish__url">{{ publishRecord.entryUrl }}</span>
+              <button type="button" class="publish__mini" @click="copyEntryUrl">复制</button>
+              <a class="publish__mini" :href="publishRecord.entryUrl" target="_blank" rel="noopener">打开</a>
+            </div>
+            <div class="publish__meta">
+              版本 {{ publishRecord.appVersion || '—' }} · {{ publishRecord.fileCount || 0 }} 个文件
+            </div>
+            <div v-if="publishRecord.verifyStatus === 'OK'" class="publish__ok">网关探测正常,域名已可直接访问</div>
+            <div v-else-if="publishRecord.verifyStatus === 'FAILED'" class="publish__warn">{{ publishRecord.message }}</div>
+          </div>
+        </div>
+        <footer class="publish__foot">
+          <button
+            v-if="publishRecord"
+            type="button"
+            class="publish__btn publish__btn--danger"
+            :disabled="unpublishing"
+            @click="doUnpublish"
+          >{{ unpublishing ? '下线中…' : '下线' }}</button>
+          <span class="publish__spacer"></span>
+          <button type="button" class="publish__btn" @click="closePublish">关闭</button>
+          <button type="button" class="publish__btn publish__btn--primary" :disabled="publishing" @click="doPublish">
+            {{ publishing ? '发布中…' : '发布' }}
+          </button>
+        </footer>
+      </section>
     </div>
   </aside>
 </template>
@@ -225,5 +368,173 @@ defineExpose({ reload })
 
 .app-preview__error {
   color: #b91c1c;
+}
+
+/* ---------- 发布弹层 ---------- */
+.publish {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px 16px;
+  background: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(2px);
+}
+
+.publish__card {
+  width: 100%;
+  max-width: 420px;
+  border-radius: 14px;
+  background: var(--bg-elevated, #ffffff);
+  border: 1px solid var(--accent-border, #e5eaf3);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.publish__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--accent-border, #e5eaf3);
+  font-size: 14px;
+  color: var(--text-primary, #0f172a);
+}
+
+.publish__close {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary, #64748b);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+
+  &:hover { color: var(--text, #0f172a); background: var(--ai-fill-2, rgba(15, 23, 42, 0.06)); }
+}
+
+.publish__body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.publish__label { font-size: 12px; color: var(--text-secondary, #64748b); }
+
+.publish__input { display: flex; align-items: center; gap: 6px; }
+
+.publish__field {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border, #dbe3f0);
+  background: transparent;
+  color: var(--text-primary, #0f172a);
+  font-size: 13px;
+  outline: none;
+
+  &:focus { border-color: var(--border-strong, #94a3b8); }
+  &:disabled { opacity: 0.6; }
+}
+
+.publish__suffix { flex: none; font-size: 12px; color: var(--text-secondary, #64748b); }
+
+.publish__tip {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--text-secondary, #64748b);
+
+  b { color: var(--text-primary, #0f172a); }
+  code {
+    font-size: 11px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--ai-fill-2, rgba(15, 23, 42, 0.06));
+  }
+}
+
+.publish__tip--dim { color: var(--text-tertiary, #94a3b8); }
+
+.publish__record {
+  margin-top: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-border, #e5eaf3);
+  background: var(--ai-fill-1, rgba(15, 23, 42, 0.03));
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.publish__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.publish__url {
+  font-size: 12.5px;
+  color: var(--text-primary, #0f172a);
+  word-break: break-all;
+}
+
+.publish__mini {
+  border: 1px solid var(--accent-border, #dbe3f0);
+  background: transparent;
+  color: var(--text-secondary, #475569);
+  border-radius: 7px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+  text-decoration: none;
+
+  &:hover { color: var(--text, #0f172a); }
+}
+
+.publish__meta { font-size: 11.5px; color: var(--text-secondary, #94a3b8); }
+.publish__ok { font-size: 11.5px; color: #0f7b3f; }
+.publish__warn { font-size: 11.5px; line-height: 1.7; color: #b45309; }
+
+.publish__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--accent-border, #e5eaf3);
+}
+
+.publish__spacer { flex: 1; }
+
+.publish__btn {
+  border: 1px solid var(--accent-border, #dbe3f0);
+  background: transparent;
+  color: var(--text-secondary, #475569);
+  border-radius: 8px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+
+  &:hover { color: var(--text, #0f172a); }
+  &:disabled { opacity: 0.6; cursor: default; }
+}
+
+.publish__btn--primary {
+  background: var(--text, #0f172a);
+  border-color: var(--text, #0f172a);
+  color: #fff;
+
+  &:hover { color: #fff; opacity: 0.9; }
+}
+
+.publish__btn--danger {
+  border-color: rgba(185, 28, 28, 0.35);
+  color: #b91c1c;
+
+  &:hover { color: #b91c1c; background: rgba(185, 28, 28, 0.06); }
 }
 </style>

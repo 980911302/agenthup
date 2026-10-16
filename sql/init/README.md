@@ -91,6 +91,7 @@ psql -U postgres -d kb_db < 11_mem_pg.sql
 | 16 | oauth_keycloak.sql |
 | 17 | ai_app_template.sql, ai_app_template_menu.sql |
 | 18 | ai_app.sql, ai_app_menu.sql |
+| 19 | ai_app_publish.sql |
 
 ## 注意事项
 

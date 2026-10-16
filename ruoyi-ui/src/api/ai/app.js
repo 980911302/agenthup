@@ -25,3 +25,31 @@ export function openApp(appId) {
     headers: { repeatSubmit: false }
   })
 }
+
+// 发布状态(未发布返回 data=null)
+export function getAppPublish(appId) {
+  return request({
+    url: '/ai/app/' + appId + '/publish',
+    method: 'get'
+  })
+}
+
+// 发布到公网域名:domain 只填前缀(如 my-notes),完整域名由平台拼固定后缀
+export function publishApp(appId, domain) {
+  return request({
+    url: '/ai/app/' + appId + '/publish',
+    method: 'post',
+    data: { domain },
+    headers: { repeatSubmit: false },
+    timeout: 60000
+  })
+}
+
+// 下线:删发布台账与发布目录,域名随之释放
+export function unpublishApp(appId) {
+  return request({
+    url: '/ai/app/' + appId + '/unpublish',
+    method: 'post',
+    headers: { repeatSubmit: false }
+  })
+}
