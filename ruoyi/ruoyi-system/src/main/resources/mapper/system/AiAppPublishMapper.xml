@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.AiAppPublishMapper">
+
+    <resultMap type="AiAppPublish" id="AiAppPublishResult">
+        <result property="publishId"    column="publish_id"    />
+        <result property="appId"        column="app_id"        />
+        <result property="ownerUserId"  column="owner_user_id" />
+        <result property="domain"       column="domain"        />
+        <result property="subdomain"    column="subdomain"     />
+        <result property="status"       column="status"        />
+        <result property="entryUrl"     column="entry_url"     />
+        <result property="rootPath"     column="root_path"     />
+        <result property="appVersion"   column="app_version"   />
+        <result property="fileCount"    column="file_count"    />
+        <result property="totalBytes"   column="total_bytes"   />
+        <result property="verifyStatus" column="verify_status" />
+        <result property="message"      column="message"       />
+        <result property="publishTime"  column="publish_time"  />
+        <result property="createBy"     column="create_by"     />
+        <result property="createTime"   column="create_time"   />
+        <result property="updateBy"     column="update_by"     />
+        <result property="updateTime"   column="update_time"   />
+        <result property="remark"       column="remark"        />
+    </resultMap>
+
+    <sql id="selectAiAppPublishVo">
+        select publish_id, app_id, owner_user_id, domain, subdomain, status, entry_url, root_path,
+               app_version, file_count, total_bytes, verify_status, message, publish_time,
+               create_by, create_time, update_by, update_time, remark
+        from ai_app_publish
+    </sql>
+
+    <select id="selectByAppId" parameterType="Long" resultMap="AiAppPublishResult">
+        <include refid="selectAiAppPublishVo"/>
+        where app_id = #{appId}
+        limit 1
+    </select>
+
+    <select id="selectByDomain" parameterType="String" resultMap="AiAppPublishResult">
+        <include refid="selectAiAppPublishVo"/>
+        where domain = #{domain}
+        limit 1
+    </select>
+
+    <select id="selectByOwner" parameterType="Long" resultMap="AiAppPublishResult">
+        <include refid="selectAiAppPublishVo"/>
+        where owner_user_id = #{ownerUserId}
+        order by publish_id desc
+    </select>
+
+    <select id="countByOwner" parameterType="Long" resultType="int">
+        select count(1) from ai_app_publish where owner_user_id = #{ownerUserId}
+    </select>
+
+    <insert id="insertAiAppPublish" parameterType="AiAppPublish" useGeneratedKeys="true" keyProperty="publishId">
+        insert into ai_app_publish
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            <if test="appId != null">app_id,</if>
+            <if test="ownerUserId != null">owner_user_id,</if>
+            <if test="domain != null and domain != ''">domain,</if>
+            <if test="subdomain != null and subdomain != ''">subdomain,</if>
+            <if test="status != null and status != ''">status,</if>
+            <if test="entryUrl != null">entry_url,</if>
+            <if test="rootPath != null">root_path,</if>
+            <if test="appVersion != null">app_version,</if>
+            <if test="fileCount != null">file_count,</if>
+            <if test="totalBytes != null">total_bytes,</if>
+            <if test="verifyStatus != null">verify_status,</if>
+            <if test="message != null">message,</if>
+            <if test="publishTime != null">publish_time,</if>
+            <if test="createBy != null and createBy != ''">create_by,</if>
+            <if test="remark != null">remark,</if>
+            create_time
+        </trim>
+        <trim prefix="values (" suffix=")" suffixOverrides=",">
+            <if test="appId != null">#{appId},</if>
+            <if test="ownerUserId != null">#{ownerUserId},</if>
+            <if test="domain != null and domain != ''">#{domain},</if>
+            <if test="subdomain != null and subdomain != ''">#{subdomain},</if>
+            <if test="status != null and status != ''">#{status},</if>
+            <if test="entryUrl != null">#{entryUrl},</if>
+            <if test="rootPath != null">#{rootPath},</if>
+            <if test="appVersion != null">#{appVersion},</if>
+            <if test="fileCount != null">#{fileCount},</if>
+            <if test="totalBytes != null">#{totalBytes},</if>
+            <if test="verifyStatus != null">#{verifyStatus},</if>
+            <if test="message != null">#{message},</if>
+            <if test="publishTime != null">#{publishTime},</if>
+            <if test="createBy != null and createBy != ''">#{createBy},</if>
+            <if test="remark != null">#{remark},</if>
+            sysdate()
+        </trim>
+    </insert>
+
+    <update id="updateByAppId" parameterType="AiAppPublish">
+        update ai_app_publish
+        <trim prefix="set" suffixOverrides=",">
+            <if test="ownerUserId != null">owner_user_id = #{ownerUserId},</if>
+            <if test="domain != null and domain != ''">domain = #{domain},</if>
+            <if test="subdomain != null and subdomain != ''">subdomain = #{subdomain},</if>
+            <if test="status != null and status != ''">status = #{status},</if>
+            <if test="entryUrl != null">entry_url = #{entryUrl},</if>
+            <if test="rootPath != null">root_path = #{rootPath},</if>
+            <if test="appVersion != null">app_version = #{appVersion},</if>
+            <if test="fileCount != null">file_count = #{fileCount},</if>
+            <if test="totalBytes != null">total_bytes = #{totalBytes},</if>
+            <if test="verifyStatus != null">verify_status = #{verifyStatus},</if>
+            <if test="message != null">message = #{message},</if>
+            <if test="publishTime != null">publish_time = #{publishTime},</if>
+            <if test="updateBy != null and updateBy != ''">update_by = #{updateBy},</if>
+            update_time = sysdate()
+        </trim>
+        where app_id = #{appId}
+    </update>
+
+    <delete id="deleteByAppId" parameterType="Long">
+        delete from ai_app_publish where app_id = #{appId}
+    </delete>
+
+</mapper>
