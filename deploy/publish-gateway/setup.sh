@@ -89,14 +89,31 @@ ngui() { curl -sS -H "token: ${token}" "$@"; }
 
 # ------------------------------------------------------------ 3. 泛域名证书
 say "3/5 泛域名证书 ${WILDCARD}(DNS 方式 / Cloudflare)"
-cert_id=""; cert_pem=""; cert_key=""
-page=$(ngui "${NGUI_BASE}/api/cert/getPage?current=1&limit=100&keywords=${WILDCARD}")
-cert_id=$(printf '%s' "$page" | jget "['obj']['records'][0]['id']")
-cert_pem=$(printf '%s' "$page" | jget "['obj']['records'][0]['pem']")
-cert_key=$(printf '%s' "$page" | jget "['obj']['records'][0]['key']")
+# 判据只看「nginxWebUI 的证书记录」:pem/key 非空 + endTime 未过期。
+# 不要去 test -s 那个路径 —— 路径在网关容器里,跑脚本的机器上当然不存在,
+# 拿本地文件存在性当判据会导致每次重跑都去重签(acme.sh 会回 Domains not changed 而失败)。
+read_cert() {
+  local page
+  page=$(ngui "${NGUI_BASE}/api/cert/getPage?current=1&limit=100&keywords=${WILDCARD}")
+  cert_id=$(printf '%s' "$page" | jget "['obj']['records'][0]['id']")
+  cert_pem=$(printf '%s' "$page" | jget "['obj']['records'][0]['pem']")
+  cert_key=$(printf '%s' "$page" | jget "['obj']['records'][0]['key']")
+  cert_end=$(printf '%s' "$page" | jget "['obj']['records'][0]['endTime']")
+}
+cert_usable() {
+  [ -n "$cert_pem" ] && [ -n "$cert_key" ] && [ -n "$cert_end" ] \
+    && [ "$cert_end" -gt "$(python3 -c 'import time;print(int(time.time()*1000))')" ] 2>/dev/null
+}
+expire_text() {
+  python3 -c 'import datetime,sys
+try: print(datetime.datetime.fromtimestamp(int(sys.argv[1])/1000).strftime("%Y-%m-%d"))
+except Exception: print("未知")' "$1"
+}
 
-if [ -n "$cert_pem" ] && [ -s "$cert_pem" ]; then
-  echo "已有可用证书:${cert_pem}"
+cert_id=""; cert_pem=""; cert_key=""; cert_end=""
+read_cert
+if cert_usable; then
+  echo "已有可用证书(到期 $(expire_text "$cert_end")):${cert_pem}"
 else
   if [ -z "$cert_id" ]; then
     echo "新建证书记录(DNS 申请 / Cloudflare Token / ECC)"
@@ -107,25 +124,30 @@ else
       --data-urlencode "cfToken=${CF_TOKEN}" \
       --data-urlencode "encryption=ECC" \
       --data-urlencode "autoRenew=1" | jtrue "['success']" || fail "新增证书记录失败"
-    cert_id=$(ngui "${NGUI_BASE}/api/cert/getPage?current=1&limit=100&keywords=${WILDCARD}" \
-      | jget "['obj']['records'][0]['id']")
+    read_cert
     [ -n "$cert_id" ] || fail "新增后仍查不到证书记录"
   fi
   echo "申请中(acme.sh + Cloudflare DNS,一般 10~60 秒)…"
   applied=$(ngui -X POST "${NGUI_BASE}/api/cert/apply" \
     --data-urlencode "id=${cert_id}" --data-urlencode "type=issue")
   if ! printf '%s' "$applied" | jtrue "['success']"; then
-    printf '%s' "$applied" | head -c 1000; echo
-    fail "证书申请失败(上面的 acme.sh 输出里有原因)"
+    # 常见且无害的一种:acme.sh 说「Domains not changed / 加 --force」——
+    # 意思是这张证书还在有效期内,不需要重签。此时只要记录里已有可用证书就继续。
+    read_cert
+    if cert_usable; then
+      echo "⚠ 申请接口报错,但记录里已有可用证书(到期 $(expire_text "$cert_end")),继续使用它"
+    else
+      printf '%s' "$applied" | head -c 1000; echo
+      fail "证书申请失败(上面的 acme.sh 输出里有原因)"
+    fi
+  else
+    ngui -X POST "${NGUI_BASE}/api/cert/setAutoRenew" \
+      --data-urlencode "id=${cert_id}" --data-urlencode "autoRenew=1" >/dev/null
+    read_cert
+    echo "已签发并开启自动续签(到期 $(expire_text "$cert_end"))"
   fi
-  ngui -X POST "${NGUI_BASE}/api/cert/setAutoRenew" \
-    --data-urlencode "id=${cert_id}" --data-urlencode "autoRenew=1" >/dev/null
-  page=$(ngui "${NGUI_BASE}/api/cert/getPage?current=1&limit=100&keywords=${WILDCARD}")
-  cert_pem=$(printf '%s' "$page" | jget "['obj']['records'][0]['pem']")
-  cert_key=$(printf '%s' "$page" | jget "['obj']['records'][0]['key']")
-  echo "已签发并开启自动续签"
 fi
-[ -n "$cert_pem" ] || fail "证书 pem 路径为空,申请未成功"
+[ -n "$cert_pem" ] && [ -n "$cert_key" ] || fail "证书 pem/key 为空,申请未成功"
 echo "证书:${cert_pem}"
 echo "私钥:${cert_key}"
 
@@ -217,11 +239,11 @@ fi
 
 cat <<EOF
 
-完成。平台侧还剩:
-  1. 执行 sql/patches/ai_app_publish.sql + sql/patches/ai_skill_app_builder_publish.sql
-  2. 配置并重启后端:
-       ruoyi.ai.app.publish.enabled: true
-       ruoyi.ai.app.publish.verify-base-url: https://${GATEWAY_IP}
-  3. 「智能体管理」给个人助手勾上 appCreate / appPublish
-  4. 「我的应用」→ 发布 → 填前缀(如 demo)→ 打开 https://demo.${DOMAIN_SUFFIX}/
+网关侧完成。注意第 5 步的判据:要看到「这个地址没有对应的应用站点」才算链路打通 ——
+若看到平台后端的 401(认证失败)或 nginxWebUI 的默认 404,说明**平台还没部署含发布功能的版本**,
+先完成下面两件再回来看:
+  1. 部署后端(含 ai_app_publish 表与 /ai/app/site/** 匿名路由):
+     SQL 见 sql/patches/ai_app_publish.sql;开关默认已开,可用 AI_APP_PUBLISH_* 覆盖
+  2. 「智能体管理」给搭建智能体勾上 appCreate / appPublish
+然后:「我的应用」→ 发布 → 填前缀(如 demo)→ 打开 https://demo.${DOMAIN_SUFFIX}/
 EOF
