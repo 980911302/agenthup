@@ -55,27 +55,27 @@ ARG ALL_PROXY
 #    两边看到的根本不是同一个工作区。详见 ai/tool-mcp-server/README.md §集成主应用。
 # ============================================================
 
-# 换国内 apt 源 + 基础工具 + 中文字体。
+# 换国内 apt 源 + 修 Docker Desktop 的 DNS/IPv6 超时 + 基础工具 + 中文字体。
 #
-# 换源是刚需:base 镜像是 arm64,默认指向 ports.ubuntu.com,实测单线程 66 kB/s,
-# 而 --with-deps / LibreOffice 那几步要下 700MB+,不换源构建要一小时起步。
-# 阿里云 ubuntu-ports 实测 6.35 MB/s(约 100 倍)。
+# 两个都必须做,否则 apt 会慢到离谱(实测 apt-get update 单独就要 195s):
+#  1) 换源:base 是 arm64,默认指向 ports.ubuntu.com,单线程仅 66 kB/s。
+#  2) ForceIPv4:容器带宽其实有 20 MB/s,但 apt 每个请求要等 ~10s ——
+#     典型的 IPv6 可达性探测超时后回退 IPv4。apt 一条链上要做几百次请求,
+#     乘以 10s 就是几十分钟。强制 IPv4 后请求回到毫秒级。
+#     同时把索引源收敛到 4 条(原来 10 条 = 20 个索引文件),并关掉
+#     Acquire::Languages(那条也会多拉一堆索引)。
 #
 # 字体同样不是可选项:缺 CJK 字体时 chromium 截图和 LibreOffice 渲染出的中文
 # 全是方框,「渲染检查」等于没做。
 RUN set -eux; \
-    sed -i \
-      -e 's|http://ports.ubuntu.com/ubuntu-ports|https://mirrors.aliyun.com/ubuntu-ports|g' \
-      -e 's|http://archive.ubuntu.com/ubuntu|https://mirrors.aliyun.com/ubuntu|g' \
-      -e 's|http://security.ubuntu.com/ubuntu|https://mirrors.aliyun.com/ubuntu|g' \
-      /etc/apt/sources.list; \
-    if [ -d /etc/apt/sources.list.d ]; then \
-      sed -i \
-        -e 's|http://ports.ubuntu.com/ubuntu-ports|https://mirrors.aliyun.com/ubuntu-ports|g' \
-        -e 's|http://archive.ubuntu.com/ubuntu|https://mirrors.aliyun.com/ubuntu|g' \
-        -e 's|http://security.ubuntu.com/ubuntu|https://mirrors.aliyun.com/ubuntu|g' \
-        /etc/apt/sources.list.d/* 2>/dev/null || true; \
-    fi; \
+    printf 'Acquire::ForceIPv4 "true";\nAcquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Languages "none";\n' > /etc/apt/apt.conf.d/99network; \
+    printf '%s\n' \
+      'deb https://mirrors.aliyun.com/ubuntu-ports jammy main universe' \
+      'deb https://mirrors.aliyun.com/ubuntu-ports jammy-updates main universe' \
+      'deb https://mirrors.aliyun.com/ubuntu-ports jammy-security main universe' \
+      'deb https://mirrors.aliyun.com/ubuntu-ports jammy-backports main universe' \
+      > /etc/apt/sources.list; \
+    rm -f /etc/apt/sources.list.d/*; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       ca-certificates curl wget gnupg git unzip zip xz-utils file \
