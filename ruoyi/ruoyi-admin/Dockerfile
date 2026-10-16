@@ -17,6 +17,21 @@ ENV TZ=Asia/Shanghai \
 
 WORKDIR /app
 
+# ------------------------------------------------------------
+# 构建期代理(可选,只在 build 阶段生效,不进运行镜像)
+#
+# 构建机直连 registry.npmjs.org 会超时(实测 20s 无响应),
+# ports.ubuntu.com 也只有 ~46 kB/s。走宿主机的 Clash/mihomo:
+#   docker build --build-arg HTTP_PROXY=http://host.docker.internal:7897 \
+#                --build-arg HTTPS_PROXY=http://host.docker.internal:7897 \
+#                --build-arg NO_PROXY=localhost,127.0.0.1,::1 ...
+# BuildKit 对这几个预定义 ARG 有特殊处理,不会留在镜像 config 里。
+# ------------------------------------------------------------
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+ARG NO_PROXY
+ARG ALL_PROXY
+
 # ============================================================
 # 执行工具链
 #
@@ -51,9 +66,20 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 # 而 Ubuntu 22.04 的 chromium-browser 只是个 snap 壳,容器内不可用。
 # 软链成 chromium 挂上 PATH,供 ScreenshotToolCallback.resolveBrowser() 的 which 命中
 # (也可用 CHROMIUM_PATH 指定,这里两者都给上做双保险)。
+#
+# 注意找的是 `*/chrome-linux/chrome`(完整 chromium),不是 `chromium_headless_shell-*`
+# 里的 `headless_shell`:ScreenshotToolCallback 传的是 `--headless=new`,需要完整版。
+# Playwright 版本升级会改目录名,所以这里不做硬编码,找不到就打印目录树直接失败,
+# 而不是留个空软链到运行时才炸。
 RUN npm i -g playwright@latest \
  && playwright install --with-deps chromium \
- && ln -sf "$(find "$PLAYWRIGHT_BROWSERS_PATH" -path '*/chrome-linux/chrome' -type f | head -1)" /usr/local/bin/chromium \
+ && CHROME_BIN="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -path '*/chrome-linux/chrome' | head -1)" \
+ && if [ -z "$CHROME_BIN" ]; then \
+      echo "✗ 未找到 chromium 可执行文件,实际安装内容:"; \
+      find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 3; \
+      exit 1; \
+    fi \
+ && ln -sf "$CHROME_BIN" /usr/local/bin/chromium \
  && chromium --version \
  && rm -rf /root/.npm
 
