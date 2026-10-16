@@ -999,6 +999,10 @@ public class ChatTurnRunner
      * 子 agent 无状态、不占父的窗口);这里量「本会话累计花掉多少」(含子 agent,无上限)。
      * 实测子 agent 常占 60%~80%,只看环图会以为还很空。
      *
+     * <p>总额口径见方法内注释:取 {@code ai_llm_call} 实时汇总(与命中率同源),
+     * 没有明细时退回 {@code ai_chat_session} 的累计值;
+     * {@code ai_chat_session_agent} 只用于「会话消耗」那条按智能体拆分的占比条。
+     *
      * <p>不做 top-N 截断:全量返回,由前端决定展开几行 —— 折叠阈值是展示决策,
      * 改它不该动后端。
      */
@@ -1006,31 +1010,55 @@ public class ChatTurnRunner
     {
         Map<String, Object> spend = new HashMap<>();
 
-        // 总额取 ai_chat_session —— 它是权威口径。之前是从 ai_chat_session_agent 求和的,
-        // 而那张「按智能体拆分」的明细表在两种情况下必然拿不到值,导致面板恒显示 0:
-        //   ① 删会话时 purgeDb() 会清掉 ai_chat_session_agent,但会话行只软删(del_flag=2),
-        //      累计值仍完好 —— 实测 2,867,542 的会话在明细表里是 0 行;
-        //   ② 每轮创建 Run 时 ensureAgentJoined 插入的行 tokens_used=0,
-        //      而明细 SQL 带 `tokens_used > 0` 过滤,所以每个会话的首轮也查不到。
+        // 总额取 ai_llm_call 的实时汇总 —— 与命中率同源,面板才不会出现
+        // 「命中率有值、总额是 0」这种自相矛盾。之前读的是 ai_chat_session_agent,
+        // 而那张「按智能体拆分」的明细表在两种情况下必然拿不到值:
+        //   ① 面板是轮询的,而 ai_chat_session_agent / ai_chat_session 都要等一轮
+        //      收尾(recordTokenUsage)才更新 —— 正在跑的这一轮里它们还是上一轮的
+        //      值,会话首轮更是 0,再叠加 SQL 的 `tokens_used > 0` 过滤就是恒 0;
+        //      实测首轮跑 6 分钟被 INTERRUPTED 的会话,整段总额都是 0;
+        //   ② 删会话时 purgeDb() 清掉 ai_chat_session_agent(会话行只软删),
+        //      明细表归零 —— 实测 2,867,542 的会话在明细表里是 0 行。
+        // ai_llm_call 是每次 LLM 调用写一行,且按设计在删会话时保留,两个场景都准。
         long total = 0L;
         long prompt = 0L;
         long completion = 0L;
         long calls = 0L;
         try
         {
-            AiChatSession session = sessionMapper.selectAiChatSessionById(sessionId);
-            if (session != null)
+            Map<String, Object> live = llmCallMapper.sumTokensBySession(sessionId);
+            if (live != null)
             {
-                total = toLongMetric(session.getTotalTokens());
-                prompt = toLongMetric(session.getPromptTokens());
-                completion = toLongMetric(session.getCompletionTokens());
-                calls = toLongMetric(session.getLlmCallCount());
+                total = toLongMetric(live.get("totalTokens"));
+                prompt = toLongMetric(live.get("promptTokens"));
+                completion = toLongMetric(live.get("completionTokens"));
+                calls = toLongMetric(live.get("callCount"));
             }
         }
         catch (Exception e)
         {
             // 消耗是展示信息,查不到就少一块,不能拖垮整个上下文接口
-            log.debug("读取会话累计用量失败 session={}: {}", sessionId, e.getMessage());
+            log.debug("汇总 LLM 调用明细失败 session={}: {}", sessionId, e.getMessage());
+        }
+
+        // 兜底:老会话可能没有 ai_llm_call 明细,退回会话表的累计值。
+        if (total <= 0)
+        {
+            try
+            {
+                AiChatSession session = sessionMapper.selectAiChatSessionById(sessionId);
+                if (session != null)
+                {
+                    total = toLongMetric(session.getTotalTokens());
+                    prompt = toLongMetric(session.getPromptTokens());
+                    completion = toLongMetric(session.getCompletionTokens());
+                    calls = toLongMetric(session.getLlmCallCount());
+                }
+            }
+            catch (Exception e)
+            {
+                log.debug("读取会话累计用量失败 session={}: {}", sessionId, e.getMessage());
+            }
         }
 
         // 明细只服务「会话消耗」那条按智能体拆分的占比条:分母是上面的总额。

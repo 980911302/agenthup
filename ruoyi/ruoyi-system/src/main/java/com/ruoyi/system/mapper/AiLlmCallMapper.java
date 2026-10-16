@@ -82,6 +82,19 @@ public interface AiLlmCallMapper
      */
     Map<String, Object> sumCacheTokensBySession(@Param("sessionId") String sessionId);
 
+    /**
+     * 按会话汇总 token 消耗(「本会话总 Token」的口径)。
+     *
+     * <p>用这张表而不是 {@code ai_chat_session} / {@code ai_chat_session_agent}:
+     * 那两张表要等一轮收尾才更新,而上下文面板是轮询的 —— 正在跑的这一轮里它们还是
+     * 上一轮的值,会话首轮更是 0;删会话时 {@code ai_chat_session_agent} 还会被
+     * purgeDb 清掉。{@code ai_llm_call} 每次调用写一行,两个场景都准确,
+     * 且与命中率(sumCacheTokensBySession)同源。
+     *
+     * @return map keys: totalTokens, promptTokens, completionTokens, callCount,均为 Number
+     */
+    Map<String, Object> sumTokensBySession(@Param("sessionId") String sessionId);
+
     /** 概览统计 */
     Map<String, Object> selectOverview(@Param("since") Date since);
 
