@@ -50,6 +50,13 @@ ruoyi:
       # 所以必须二选一。切到 mcp 时,把 mcp-request-timeout-ms 提到 ≥ 600000(bash 上限),
       # 否则 >60s 的长命令会被 client 掐断。详见 tool-mcp-server/README.md。
       exec-tools-mode: mcp
+      # 是否装配服务端截图工具 captureScreenshot。
+      # 它用容器内的无头浏览器按 URL 截图,所以要求镜像里装了 chromium;
+      # 开着但镜像里没有时,模型每次调用只会拿到「沙箱未安装无头浏览器」,
+      # 白烧一轮上下文 —— 这种环境应当设为 false。
+      # 注意:光删 ai_tool 表里的同名记录**不足以**关掉它,装配期还会动态生成一个,
+      # 必须靠这个开关(AgentContextFactory.resolveScreenshotTool)。
+      screenshot-enabled: ${RUOYI_AI_TOOL_SCREENSHOT_ENABLED:true}
       # 远端执行工具 MCP server 的 HTTP 起源(mode=mcp 时工作区抽屉经它代理读写,
       # 与工具调用按同一 workspaceKey 隔离)。留空 = 抽屉仍读主应用本地工作区。
       remote-workspace-base-url: http://192.168.0.108:8090

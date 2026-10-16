@@ -632,6 +632,12 @@ public class AgentContextFactory
         {
             return List.of();
         }
+        // 显式关闭:镜像里没有无头浏览器时装配它只会让模型白烧一轮(每次都返回
+        // 「沙箱未安装无头浏览器」),见 ruoyi.ai.tool.screenshot-enabled。
+        if (!aiToolProperties.isScreenshotEnabled())
+        {
+            return List.of();
+        }
         // 子 agent 拿到的 overrides 不带客户端清单,它们跑在后台、够不到客户端,保留服务端版本。
         if (supersededByClient(overrides, ScreenshotToolCallback.TOOL_NAME))
         {

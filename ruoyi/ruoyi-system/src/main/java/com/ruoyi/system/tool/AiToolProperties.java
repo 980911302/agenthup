@@ -86,6 +86,20 @@ public class AiToolProperties
     private String execToolsMode = "local";
 
     /**
+     * 是否装配服务端截图工具 {@code captureScreenshot}。
+     * <p>它用容器内的无头浏览器按 URL 截图,所以要求镜像里装了 chromium。
+     * 没装而仍装配时,模型每次调用都只能拿到「沙箱未安装无头浏览器」,
+     * 白烧一轮上下文,不如直接关掉。
+     * <p>关闭后:
+     * <ul>
+     *   <li>{@code AgentContextFactory.resolveScreenshotTool} 不再动态生成;</li>
+     *   <li>ai_tool 里若仍有同名记录,装配期会按名字去重丢掉,不会重名报错。</li>
+     * </ul>
+     * {@code exec-tools-mode=mcp} 时本来就不装配,与本开关无关。
+     */
+    private boolean screenshotEnabled = true;
+
+    /**
      * 远端执行工具 MCP server 的 HTTP 起源(如 {@code http://10.72.121.63:8090}),
      * 工作区抽屉在 mode=mcp 时经它代理 tree/file/download 等。为空则抽屉只读本地工作区。
      */
@@ -250,6 +264,16 @@ public class AiToolProperties
     public boolean isExecToolsDelegatedToMcp()
     {
         return "mcp".equalsIgnoreCase(execToolsMode);
+    }
+
+    public boolean isScreenshotEnabled()
+    {
+        return screenshotEnabled;
+    }
+
+    public void setScreenshotEnabled(boolean screenshotEnabled)
+    {
+        this.screenshotEnabled = screenshotEnabled;
     }
 
     public String getRemoteWorkspaceBaseUrl()
