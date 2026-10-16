@@ -29,6 +29,7 @@ import { confirmDanger, toast } from '@agenthub-cloud/ui'
 import { client, clientTools } from '../lib/chatClient'
 import AppPreviewPanel from '../components/AppPreviewPanel.vue'
 import { getAppBySession } from '../api/app'
+import { appPreviewRequest } from '../tools/appTools'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -159,6 +160,20 @@ async function refreshBoundApp() {
 }
 
 watch(conversationId, () => { void refreshBoundApp() })
+
+/**
+ * 前端工具 openAppPreview 落到界面上:展开右侧预览面板。
+ * 面板已在看同一个应用时改为重载产物(模型刚跑完构建的场景)。
+ */
+async function openAppPreviewFromTool() {
+  const wasOpen = appPanelOpen.value
+  await refreshBoundApp()
+  if (!boundApp.value) return
+  if (wasOpen) appPanelRef.value?.reload()
+  else appPanelOpen.value = true
+}
+
+watch(appPreviewRequest, () => { void openAppPreviewFromTool() })
 
 const assistantEmoji = computed(() => '✦')
 const agentColor = computed(() => colorOf(chat.agent?.agentCode || chat.agent?.name || ''))

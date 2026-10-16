@@ -17,6 +17,7 @@ import com.ruoyi.system.tool.channel.ChannelToolDef;
  * @param skillIds    本轮生效技能（智能体自带 ∪ 用户 @ 选择）。<b>只用于注入当轮 user 消息</b>，
  *                    不参与装配——理由见 {@code AgentContextFactory#buildTurnSkillSection}
  * @param clientTools 会话行上的渠道工具清单；子 agent 传空列表
+ * @param clientType  声明该清单的端类型(browser_ext / desktop …)；只用于提示词分端措辞
  */
 public record ChatTurnRequest(
         String runId,
@@ -27,7 +28,8 @@ public record ChatTurnRequest(
         AgentContextFactory.OperatorHolder operator,
         String modelCode,
         Long[] skillIds,
-        List<ChannelToolDef> clientTools)
+        List<ChannelToolDef> clientTools,
+        String clientType)
 {
     public ChatTurnRequest
     {
@@ -38,6 +40,7 @@ public record ChatTurnRequest(
         skillIds = skillIds == null ? new Long[0] : java.util.Arrays.stream(skillIds)
                 .filter(java.util.Objects::nonNull).distinct().toArray(Long[]::new);
         clientTools = clientTools == null ? List.of() : List.copyOf(clientTools);
+        clientType = clientType == null || clientType.isBlank() ? null : clientType.trim();
     }
 
     /** 无客户端覆盖项的简化构造:子 agent 与非持久化调用走这条,模型与技能都跟随智能体配置。 */
@@ -45,7 +48,7 @@ public record ChatTurnRequest(
                            List<ChatTurnAttachment> attachments,
                            AgentContextFactory.OperatorHolder operator)
     {
-        this(runId, sessionId, agentId, message, attachments, operator, null, null, List.of());
+        this(runId, sessionId, agentId, message, attachments, operator, null, null, List.of(), null);
     }
 
     /** 带模型/技能、无渠道工具。 */
@@ -54,6 +57,6 @@ public record ChatTurnRequest(
                            AgentContextFactory.OperatorHolder operator,
                            String modelCode, Long[] skillIds)
     {
-        this(runId, sessionId, agentId, message, attachments, operator, modelCode, skillIds, List.of());
+        this(runId, sessionId, agentId, message, attachments, operator, modelCode, skillIds, List.of(), null);
     }
 }

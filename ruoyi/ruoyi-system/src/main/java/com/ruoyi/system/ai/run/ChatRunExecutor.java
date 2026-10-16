@@ -313,7 +313,8 @@ public class ChatRunExecutor
             List<ChatTurnAttachment> attachments = toTurnAttachments(command.attachments());
             ChatTurnRequest turnRequest = new ChatTurnRequest(
                     command.runId(), command.sessionId(), command.agentId(), command.message(),
-                    attachments, operator, command.modelCode(), command.skillIds(), clientTools);
+                    attachments, operator, command.modelCode(), command.skillIds(), clientTools,
+                    session != null ? session.getClientType() : null);
 
             Disposable disposable = chatTurnRunner.run(turnRequest, sink, new ChatTurnCallbacks()
             {

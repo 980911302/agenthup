@@ -558,6 +558,9 @@ public class AgentContextFactory
     private static final java.util.Map<String, String> CLIENT_SUPERSEDES =
             java.util.Map.of(ScreenshotToolCallback.TOOL_NAME, "screenshotTab");
 
+    /** 声明渠道工具的端类型:浏览器的工具是「读网页」,桌面端的工具是「操作界面」。 */
+    private static final String CHANNEL_CLIENT_BROWSER = "browser_ext";
+
     /** 客户端是否已声明了可取代该服务端工具的等价能力。 */
     private boolean supersededByClient(AgentRunOverrides overrides, String serverToolName)
     {
@@ -799,13 +802,16 @@ public class AgentContextFactory
     }
 
     /**
-     * 浏览器插件能力声明。**只依赖会话声明的客户端工具清单**:同一会话内恒定
+     * 客户端能力声明。**只依赖会话声明的客户端工具清单**:同一会话内恒定
      * (声明走 capabilitiesVersion 幂等,清单真变了 tools 数组本来也要变),
-     * 扩展端各会话清单一致、前缀照常共享;desktop 等未声明端返回空、整段不渲染。
+     * 各会话清单一致时前缀照常共享;未声明端返回空、整段不渲染。
      *
      * <p>没有这段,模型会按提示词自述能力 —— 实测新会话首轮回答「我当前没有连接到
      * 你的浏览器插件」,而指纹日志 tools[30] 里 23 个网页工具明明都装配了。放在
      * env 段之前,env 保持 system prompt 末尾的静态段(KV-cache 口径)不变。
+     *
+     * <p>措辞按声明端分叉:桌面端(desktop)的工具是在本机界面上打开预览面板,
+     * 沿用插件措辞会让模型自述「已连接浏览器插件」——同样是能力自述错误。
      */
     String buildChannelToolsSection(AgentRunOverrides overrides)
     {
@@ -815,8 +821,11 @@ public class AgentContextFactory
         {
             return "";
         }
-        StringBuilder sb = new StringBuilder("## 浏览器插件\n");
-        sb.append("当前会话已连接用户的浏览器插件，下面的网页工具可直接读取并操作用户正在浏览的页面：\n");
+        boolean browser = CHANNEL_CLIENT_BROWSER.equals(overrides.clientType());
+        StringBuilder sb = new StringBuilder(browser ? "## 浏览器插件\n" : "## 桌面端\n");
+        sb.append(browser
+                ? "当前会话已连接用户的浏览器插件，下面的网页工具可直接读取并操作用户正在浏览的页面：\n"
+                : "当前会话运行在桌面客户端，下面的工具由客户端直接操作用户界面（如打开右侧应用预览面板）：\n");
         for (com.ruoyi.system.tool.channel.ChannelToolDef def : defs)
         {
             sb.append("- ").append(def.name()).append('\n');

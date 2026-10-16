@@ -400,7 +400,8 @@ public class ChatTurnRunner
         // 对话统一走 Run 持久化链路:操作者身份与事件出口均由调用方显式传入
         return agentContextFactory.buildForRun(
                 request.agentId(), request.sessionId(), eventSink, request.operator(),
-                new AgentRunOverrides(request.modelCode(), request.skillIds(), request.clientTools()),
+                new AgentRunOverrides(request.modelCode(), request.skillIds(), request.clientTools(),
+                        request.clientType()),
                 request.runId());
     }
 

@@ -3,6 +3,7 @@ import { createChatClient, createClientToolRegistry, defaultWsUrlBuilder } from 
 import request from '../api/request'
 import { getToken } from '../utils/auth'
 import { toast } from '@agenthub-cloud/ui'
+import { registerDesktopTools } from '../tools/appTools'
 
 export const client = createChatClient({
   http: request,
@@ -21,7 +22,8 @@ export const client = createChatClient({
 /* global __CLIENT_TOOLS_VERSION__ */
 /**
  * 渠道工具注册表(SDK ClientToolRegistry 形状,供 useChatRun/engine 注入)。
- * desktop 不注册任何客户端工具;SDK 空清单不声明,不会洗掉别的端写的会话清单。
+ * desktop 只注册「界面类」工具(openAppPreview 等,见 src/tools/appTools.js):
+ * 声明是整表替换,所以本端不在会话里塞数据类工具,避免和别的端(浏览器插件)抢清单。
  */
 export const clientTools = createClientToolRegistry({
   rpc: client.rpc,
@@ -29,3 +31,5 @@ export const clientTools = createClientToolRegistry({
   clientType: 'desktop',
   onNotice: message => toast(message)
 })
+
+registerDesktopTools(clientTools)
