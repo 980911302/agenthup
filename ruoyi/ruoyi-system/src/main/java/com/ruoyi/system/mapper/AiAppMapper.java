@@ -27,6 +27,14 @@ public interface AiAppMapper
     int insertAiApp(AiApp app);
 
     /**
+     * 更新应用名称/描述。
+     *
+     * <p>只允许改这两个字段:绑定关系与模版快照在创建时说定了,改名不该顺带动它们
+     * (改绑定等于把应用换给另一个会话,是另一件事,得单独设计)。
+     */
+    int updateAiApp(AiApp app);
+
+    /**
      * 物理删除 —— 仅用于创建失败的补偿回滚(此时应用从未对外生效,不能留软删残行占住
      * session/project 的唯一键,否则该会话再也建不出应用)。
      */

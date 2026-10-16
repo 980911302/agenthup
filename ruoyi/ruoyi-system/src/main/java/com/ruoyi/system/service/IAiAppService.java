@@ -28,6 +28,19 @@ public interface IAiAppService
      */
     AiApp resolveForSession(String sessionId, Long userId, String username, boolean admin);
 
+    /**
+     * 解析应用并落定「应用名称/描述」(工具 {@code appCreate} 的入口)。
+     *
+     * <p>为什么要单独一个入口:应用默认名取自会话标题(用户那句原话),当站名很难看。
+     * 模型在开工前跟用户对齐一个名称,通过本方法写进去 —— 已存在则改名(改名只动
+     * app_name/description,不动绑定与模版快照),不存在则用给定的名字创建。
+     *
+     * @param preferredName 期望的应用名;为空则退回会话标题
+     * @param description   应用描述;为空不改写
+     */
+    AiApp resolveForSession(String sessionId, Long userId, String username, boolean admin,
+            String preferredName, String description);
+
     /** 按 ID 查未删应用,无则返回 null */
     AiApp selectAiAppById(Long appId);
 

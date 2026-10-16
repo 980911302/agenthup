@@ -86,6 +86,17 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         </trim>
     </insert>
 
+    <update id="updateAiApp" parameterType="AiApp">
+        update ai_app
+        <trim prefix="set" suffixOverrides=",">
+            <if test="appName != null and appName != ''">app_name = #{appName},</if>
+            <if test="description != null">description = #{description},</if>
+            <if test="updateBy != null and updateBy != ''">update_by = #{updateBy},</if>
+            update_time = sysdate()
+        </trim>
+        where app_id = #{appId}
+    </update>
+
     <delete id="deletePhysicalById" parameterType="Long">
         delete from ai_app where app_id = #{appId}
     </delete>

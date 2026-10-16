@@ -70,6 +70,9 @@ public class AiAppServiceImpl implements IAiAppService
 
     private static final int MAX_APP_NAME_LENGTH = 100;
 
+    /** 描述列 varchar(500):超长直接截断,别让一次工具调用把插入打回 */
+    private static final int MAX_DESCRIPTION_LENGTH = 500;
+
     /** 按键分条带加锁的条带数:同一会话/项目的并发首次解析只允许一个走到创建 */
     private static final int LOCK_STRIPES = 64;
 
@@ -112,18 +115,62 @@ public class AiAppServiceImpl implements IAiAppService
     @Override
     public AiApp resolveForSession(String sessionId, Long userId, String username, boolean admin)
     {
+        return resolveForSession(sessionId, userId, username, admin, null, null);
+    }
+
+    @Override
+    public AiApp resolveForSession(String sessionId, Long userId, String username, boolean admin,
+            String preferredName, String description)
+    {
         AiChatSession session = sessionAccessGuard.requireOwned(sessionId, userId, admin);
         String lockKey = session.getProjectId() != null
                 ? "project-" + session.getProjectId() : "session-" + session.getSessionId();
         synchronized (locks[Math.floorMod(lockKey.hashCode(), LOCK_STRIPES)])
         {
             AiApp existing = findBound(session);
-            if (existing != null)
+            if (existing == null)
             {
-                return existing;
+                return createForSession(session, username, preferredName, description);
             }
-            return createForSession(session, username);
+            return renameIfNeeded(existing, preferredName, description, username);
         }
+    }
+
+    /**
+     * 应用改名(只在名称/描述确实变了时写库)。
+     *
+     * <p>刻意不校验重名:应用是个人数据,同名不影响任何路由(域名唯一性由发布台账保证)。
+     */
+    private AiApp renameIfNeeded(AiApp app, String preferredName, String description, String username)
+    {
+        boolean nameChanged = StringUtils.isNotEmpty(preferredName) && !preferredName.equals(app.getAppName());
+        boolean descChanged = description != null && !description.equals(app.getDescription());
+        if (!nameChanged && !descChanged)
+        {
+            return app;
+        }
+        AiApp update = new AiApp();
+        update.setAppId(app.getAppId());
+        if (nameChanged)
+        {
+            update.setAppName(appName(preferredName));
+        }
+        if (descChanged)
+        {
+            update.setDescription(StringUtils.substring(description, 0, MAX_DESCRIPTION_LENGTH));
+        }
+        update.setUpdateBy(username);
+        aiAppMapper.updateAiApp(update);
+        if (nameChanged)
+        {
+            app.setAppName(update.getAppName());
+        }
+        if (descChanged)
+        {
+            app.setDescription(update.getDescription());
+        }
+        log.info("应用改名: appId={} name={} by={}", app.getAppId(), app.getAppName(), username);
+        return app;
     }
 
     @Override
@@ -173,7 +220,7 @@ public class AiAppServiceImpl implements IAiAppService
                 : aiAppMapper.selectAiAppBySessionId(session.getSessionId());
     }
 
-    private AiApp createForSession(AiChatSession session, String username)
+    private AiApp createForSession(AiChatSession session, String username, String preferredName, String description)
     {
         AiAppTemplate template = aiAppTemplateService.selectDefaultTemplate();
         if (template == null)
@@ -183,7 +230,9 @@ public class AiAppServiceImpl implements IAiAppService
         byte[] packageBytes = aiAppTemplateService.readPackage(template.getTemplateId());
 
         AiApp app = new AiApp();
-        app.setAppName(appName(session.getTitle()));
+        // 名称优先用模型/用户对齐过的名字;没有才退回会话标题(用户那句原话,只作兜底)
+        app.setAppName(appName(StringUtils.isNotEmpty(preferredName) ? preferredName : session.getTitle()));
+        app.setDescription(StringUtils.substring(description, 0, MAX_DESCRIPTION_LENGTH));
         app.setOwnerUserId(session.getUserId());
         if (session.getProjectId() != null)
         {
