@@ -43,6 +43,7 @@ import com.ruoyi.system.ai.metering.LlmCallCollector;
 import com.ruoyi.system.ai.trace.TraceSpanRecorder;
 import com.ruoyi.system.domain.AiAgent;
 import com.ruoyi.system.domain.AiChatMessage;
+import com.ruoyi.system.domain.AiChatSession;
 import com.ruoyi.system.domain.AiModel;
 import com.ruoyi.system.domain.AiTraceSpan;
 import com.ruoyi.system.mapper.AiChatMessageMapper;
@@ -1004,32 +1005,50 @@ public class ChatTurnRunner
     private Map<String, Object> buildSpend(String sessionId)
     {
         Map<String, Object> spend = new HashMap<>();
-        List<Map<String, Object>> agents = new ArrayList<>();
+
+        // 总额取 ai_chat_session —— 它是权威口径。之前是从 ai_chat_session_agent 求和的,
+        // 而那张「按智能体拆分」的明细表在两种情况下必然拿不到值,导致面板恒显示 0:
+        //   ① 删会话时 purgeDb() 会清掉 ai_chat_session_agent,但会话行只软删(del_flag=2),
+        //      累计值仍完好 —— 实测 2,867,542 的会话在明细表里是 0 行;
+        //   ② 每轮创建 Run 时 ensureAgentJoined 插入的行 tokens_used=0,
+        //      而明细 SQL 带 `tokens_used > 0` 过滤,所以每个会话的首轮也查不到。
         long total = 0L;
         long prompt = 0L;
         long completion = 0L;
         long calls = 0L;
         try
         {
-            List<Map<String, Object>> rows = sessionMapper.selectAgentSpendBySession(sessionId);
-            if (rows != null)
+            AiChatSession session = sessionMapper.selectAiChatSessionById(sessionId);
+            if (session != null)
             {
-                for (Map<String, Object> r : rows)
-                {
-                    long t = toLongMetric(r.get("tokens"));
-                    total += t;
-                    prompt += toLongMetric(r.get("promptTokens"));
-                    completion += toLongMetric(r.get("completionTokens"));
-                    calls += toLongMetric(r.get("callCount"));
-                    agents.add(r);
-                }
+                total = toLongMetric(session.getTotalTokens());
+                prompt = toLongMetric(session.getPromptTokens());
+                completion = toLongMetric(session.getCompletionTokens());
+                calls = toLongMetric(session.getLlmCallCount());
             }
         }
         catch (Exception e)
         {
-            // 消耗明细是展示信息,查不到就少一块,不能拖垮整个上下文接口
+            // 消耗是展示信息,查不到就少一块,不能拖垮整个上下文接口
+            log.debug("读取会话累计用量失败 session={}: {}", sessionId, e.getMessage());
+        }
+
+        // 明细只服务「会话消耗」那条按智能体拆分的占比条:分母是上面的总额。
+        // 查不到就是空列表,前端按空处理(整条不画),不影响总额显示。
+        List<Map<String, Object>> agents = new ArrayList<>();
+        try
+        {
+            List<Map<String, Object>> rows = sessionMapper.selectAgentSpendBySession(sessionId);
+            if (rows != null)
+            {
+                agents.addAll(rows);
+            }
+        }
+        catch (Exception e)
+        {
             log.debug("读取会话消耗明细失败 session={}: {}", sessionId, e.getMessage());
         }
+
         spend.put("totalTokens", total);
         spend.put("promptTokens", prompt);
         spend.put("completionTokens", completion);
