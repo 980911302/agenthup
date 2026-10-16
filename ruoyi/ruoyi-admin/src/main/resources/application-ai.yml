@@ -138,15 +138,17 @@ ruoyi:
       #
       # 发布 = 把构建产物(app/dist)复制到 {root}/{域名}/,由网关域名
       # ({前缀}.{domain-suffix})反代回本服务的 /ai/app/site/** 提供静态文件。
-      # 网关侧只需一次性配一个泛域名站点 + 泛域名证书(步骤见 docs/应用模块.md §「发布」),
-      # 之后每次发布不再动 nginx、不再签证书。
+      # 网关侧只需一次性配一个泛域名站点 + 泛域名证书(步骤见 docs/应用模块.md §6,
+      # 现网已配好:*.zhanglinlin.top 泛域名站点 + 泛证书 + 泛解析),之后每次发布不再动 nginx。
       #
-      # 默认关:没配网关的环境不要暴露这个入口;开启前先确认 root 指向的是
-      # 与 workspace-root 同一块持久盘,且网关站点已就绪。
+      # 默认开(现网网关已就绪):换环境若还没配网关,把 enabled 显式关掉 —— 否则发布入口
+      # 会暴露出来但站点打不开(发布记录里的 verify_status/message 会说清原因)。
+      # 全部可用环境变量覆盖:AI_APP_PUBLISH_*
       # ----------------------------------------------------------
       publish:
-        enabled: ${AI_APP_PUBLISH_ENABLED:false}
-        # 发布根目录;每个域名一个子目录({root}/{域名}/),发布时整目录替换
+        enabled: ${AI_APP_PUBLISH_ENABLED:true}
+        # 发布根目录;每个域名一个子目录({root}/{域名}/),发布时整目录替换。
+        # 与 workspace-root 同一块盘,保证重新部署后已发布站点仍在。
         root: ${AI_APP_PUBLISH_ROOT:./agent-java/ai/published}
         # 固定域名后缀:用户只填前缀,完整域名 = {前缀}.{domain-suffix}
         domain-suffix: ${AI_APP_PUBLISH_DOMAIN_SUFFIX:zhanglinlin.top}
@@ -159,9 +161,9 @@ ruoyi:
         # 保留前缀(逗号分隔);留空则用代码里的默认清单(www/admin/api/oauth2/...)
         # reserved-subdomains: www,admin,api,oauth2
         # 发布后从网关探一次 HTTPS(带 SNI 与证书域名校验),结论写进台账 verify_status/message。
-        # verify-base-url 填网关内网地址(平台机 NAT 后面,探公网域名常不通),留空=跳过探测。
+        # 探的是网关内网地址(平台机 NAT 后面,探公网域名常不通);留空=跳过探测。
         verify-enabled: ${AI_APP_PUBLISH_VERIFY_ENABLED:true}
-        verify-base-url: ${AI_APP_PUBLISH_VERIFY_BASE_URL:}
+        verify-base-url: ${AI_APP_PUBLISH_VERIFY_BASE_URL:https://10.72.121.209}
         verify-timeout-ms: 3000
 
 # AI 会话上下文文件存储
