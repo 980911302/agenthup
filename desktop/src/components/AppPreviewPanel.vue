@@ -161,8 +161,8 @@ defineExpose({ reload })
   height: 8px;
   border-radius: 50%;
   flex: none;
-  background: var(--accent, #2563eb);
-  box-shadow: 0 0 0 3px var(--accent-weak, rgba(37, 99, 235, 0.15));
+  background: var(--text, #0f172a);
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.12);
 }
 
 .app-preview__badge {
@@ -170,8 +170,8 @@ defineExpose({ reload })
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 999px;
-  background: var(--accent-weak, rgba(37, 99, 235, 0.12));
-  color: var(--accent, #2563eb);
+  background: var(--ai-fill-2, rgba(15, 23, 42, 0.06));
+  color: var(--text-secondary, #475569);
 }
 
 .app-preview__actions {
@@ -191,8 +191,8 @@ defineExpose({ reload })
   transition: all 0.15s ease;
 
   &:hover {
-    color: var(--accent, #2563eb);
-    border-color: var(--accent, #2563eb);
+    color: var(--text, #0f172a);
+    border-color: var(--border-strong, #cbd5e1);
   }
 }
 

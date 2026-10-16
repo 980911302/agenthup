@@ -785,35 +785,36 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="chat__stage">
-          <!-- 悬浮工作区快捷按钮 - 右边中间 (仅在有会话聊天时显示) -->
-          <button
-            v-if="turns.length > 0"
-            type="button"
-            class="chat__workspace-fab"
-            :class="{ 'is-active': workspaceOpen }"
-            title="会话工作区 (文件列表与下载)"
-            @click="workspaceOpen = !workspaceOpen"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-            </svg>
-            <span class="chat__workspace-fab-label">工作区</span>
-          </button>
-          <!-- 应用预览悬浮按钮:会话/项目绑定了应用时出现 -->
-          <button
-            v-if="boundApp"
-            type="button"
-            class="chat__workspace-fab chat__app-fab"
-            :class="{ 'is-active': appPanelOpen }"
-            title="应用预览"
-            @click="appPanelOpen = !appPanelOpen"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="4" width="18" height="13" rx="2"/>
-              <path d="M3 8.5h18M8 20h8M12 17v3"/>
-            </svg>
-            <span class="chat__workspace-fab-label">应用</span>
-          </button>
+          <!-- 右侧栏入口:纵向成组排列,靠右垂直居中(避免各自绝对定位互相压住) -->
+          <div v-if="boundApp || turns.length > 0" class="chat__fabs">
+            <button
+              v-if="boundApp"
+              type="button"
+              class="chat__workspace-fab chat__app-fab"
+              :class="{ 'is-active': appPanelOpen }"
+              title="应用预览"
+              @click="appPanelOpen = !appPanelOpen"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="13" rx="2"/>
+                <path d="M3 8.5h18M8 20h8M12 17v3"/>
+              </svg>
+              <span class="chat__workspace-fab-label">应用</span>
+            </button>
+            <button
+              v-if="turns.length > 0"
+              type="button"
+              class="chat__workspace-fab"
+              :class="{ 'is-active': workspaceOpen }"
+              title="会话工作区 (文件列表与下载)"
+              @click="workspaceOpen = !workspaceOpen"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+              </svg>
+              <span class="chat__workspace-fab-label">工作区</span>
+            </button>
+          </div>
           <ChatBody
             ref="bodyRef"
             :turns="turns"
@@ -1060,12 +1061,22 @@ onBeforeUnmount(() => {
 }
 
 /* 工作区悬浮侧边按钮 - 右边垂直居中 */
-.chat__workspace-fab {
+/* 侧栏入口按钮组 - 右边垂直居中(按钮高度随文案不同,必须成组排,不能各自算偏移) */
+.chat__fabs {
   position: absolute;
   right: 0;
   top: 50%;
   transform: translateY(-50%);
   z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.chat__workspace-fab {
+  position: relative;
+  flex: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1105,10 +1116,25 @@ onBeforeUnmount(() => {
   line-height: 1;
 }
 
-/* 应用预览按钮:叠在工作区按钮上方 */
+/* 应用入口走墨色,不与工作区抢同一个蓝 */
 .chat__app-fab {
-  top: calc(50% - 96px);
-  transform: none;
+  background: var(--text);
+  color: var(--bg-elevated);
+  border-color: transparent;
+  box-shadow: -4px 0 20px rgba(15, 23, 42, 0.18), -2px 0 8px rgba(15, 23, 42, 0.1);
+
+  &:hover {
+    background: var(--text);
+    filter: brightness(1.08);
+    box-shadow: -6px 0 28px rgba(15, 23, 42, 0.26), -2px 0 12px rgba(15, 23, 42, 0.14);
+  }
+
+  &.is-active {
+    background: var(--bg-elevated);
+    color: var(--text);
+    border-color: var(--border-strong);
+    box-shadow: -4px 0 16px rgba(15, 23, 42, 0.12);
+  }
 }
 
 /* 右侧栏:占位挤压聊天区(不是浮层),左边缘可拖拽 */
