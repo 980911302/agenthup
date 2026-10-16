@@ -30,6 +30,7 @@ import { client, clientTools } from '../lib/chatClient'
 import AppPreviewPanel from '../components/AppPreviewPanel.vue'
 import { getAppBySession } from '../api/app'
 import { appPreviewRequest } from '../tools/appTools'
+import { useDockResize } from '../composables/useDockResize'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -48,15 +49,36 @@ const timelineHasMore = ref(false)
 const contextUsage = ref(null)
 const bodyRef = ref(null)
 const inputRef = ref(null)
-const workspaceOpen = ref(false)
+const chatMainRef = ref(null)
 const targetWorkspacePath = ref('')
 const workspaceDrawerRef = ref(null)
 const settingsOpen = ref(false)
 const settingsTab = ref('profile')
 
+/**
+ * 右侧栏:应用预览与工作区**互斥**共用同一条侧栏(参照 baize:同屏只开一个,
+ * 侧栏占位挤压聊天区而不是浮层覆盖),宽度可拖。
+ */
+const rightDock = ref(null) // null | 'app' | 'workspace'
+const appPanelOpen = computed({
+  get: () => rightDock.value === 'app',
+  set: value => {
+    if (value) rightDock.value = 'app'
+    else if (rightDock.value === 'app') rightDock.value = null
+  }
+})
+const workspaceOpen = computed({
+  get: () => rightDock.value === 'workspace',
+  set: value => {
+    if (value) rightDock.value = 'workspace'
+    else if (rightDock.value === 'workspace') rightDock.value = null
+  }
+})
+const dock = useDockResize(chatMainRef)
+const dockWidth = computed(() => (dock.width.value || dock.defaultWidth) + 'px')
+
 // 会话/项目绑定的应用:绑定存在时右侧出现预览面板(应用由搭建智能体在对话里创建,见 docs/应用模块.md)
 const boundApp = ref(null)
-const appPanelOpen = ref(false)
 const appPanelRef = ref(null)
 const autoOpenedAppKey = ref('')
 
@@ -151,7 +173,8 @@ async function refreshBoundApp() {
     const key = sessionId + ':' + app.appId
     if (autoOpenedAppKey.value !== key) {
       autoOpenedAppKey.value = key
-      appPanelOpen.value = true
+      // 首次发现绑定才自动展开;用户正开着工作区时不抢侧栏
+      if (!rightDock.value) appPanelOpen.value = true
     }
   } catch {
     // 拉不到就当没有绑定,不打扰对话
@@ -740,7 +763,7 @@ onBeforeUnmount(() => {
       @delete-project="removeProject"
     />
 
-    <main class="chat__main">
+    <main ref="chatMainRef" class="chat__main">
       <div :key="currentMainView" class="chat__view app-page-enter">
       <!-- 聊天主视图 -->
       <template v-if="currentMainView === 'chat'">
@@ -902,22 +925,39 @@ onBeforeUnmount(() => {
       </div>
     </main>
 
-    <WorkspaceDrawer
-      ref="workspaceDrawerRef"
-      :visible="workspaceOpen"
-      :session-id="conversationId"
-      :session-persisted="sessionPersisted"
-      :project-id="pendingProjectId || activeSession?.projectId || null"
-      :target-path="targetWorkspacePath"
-      @close="workspaceOpen = false"
-    />
-    <AppPreviewPanel
-      ref="appPanelRef"
-      :visible="appPanelOpen"
-      :app="boundApp"
-      :session-id="conversationId"
-      @close="appPanelOpen = false"
-    />
+    <!-- 右侧栏:应用预览 / 工作区(互斥);左边缘 10px 可拖拽调宽 -->
+    <aside
+      v-if="rightDock"
+      class="chat__dock"
+      :class="{ 'is-resizing': dock.resizing.value }"
+      :style="{ width: dockWidth }"
+    >
+      <div
+        class="chat__dock-handle"
+        :class="{ 'is-active': dock.resizing.value }"
+        title="拖动调整侧栏宽度"
+        aria-hidden="true"
+        @mousedown="dock.onResizeStart"
+      ></div>
+      <WorkspaceDrawer
+        v-if="rightDock === 'workspace'"
+        ref="workspaceDrawerRef"
+        :visible="true"
+        :session-id="conversationId"
+        :session-persisted="sessionPersisted"
+        :project-id="pendingProjectId || activeSession?.projectId || null"
+        :target-path="targetWorkspacePath"
+        @close="workspaceOpen = false"
+      />
+      <AppPreviewPanel
+        v-else
+        ref="appPanelRef"
+        :visible="appPanelOpen"
+        :app="boundApp"
+        :session-id="conversationId"
+        @close="appPanelOpen = false"
+      />
+    </aside>
     <SettingsModal
       :visible="settingsOpen"
       :initial-tab="settingsTab"
@@ -1069,6 +1109,87 @@ onBeforeUnmount(() => {
 .chat__app-fab {
   top: calc(50% - 96px);
   transform: none;
+}
+
+/* 右侧栏:占位挤压聊天区(不是浮层),左边缘可拖拽 */
+.chat__dock {
+  position: relative;
+  flex: none;
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+  border-left: 1px solid var(--accent-border);
+  animation: dockIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+
+  /*
+   * 工作区抽屉是包内组件(position: fixed + 遮罩):这里把它改成侧栏的一块内容,
+   * 让聊天区让位而不是被盖住。包升级后若类名变化,侧栏本身仍可用(只是回到浮层观感)。
+   */
+  :deep(.ws-drawer) {
+    position: relative !important;
+    inset: auto !important;
+    width: 100% !important;
+    height: 100% !important;
+    transform: none !important;
+    box-shadow: none !important;
+    border-left: none !important;
+    z-index: auto !important;
+  }
+
+  :deep(.ws-drawer-mask) {
+    display: none !important;
+  }
+}
+
+.chat__dock-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 10px;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+  transition: background 0.15s ease;
+
+  &:hover,
+  &.is-active {
+    background: var(--accent-weak);
+  }
+}
+
+@keyframes dockIn {
+  from {
+    opacity: 0.6;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 拖拽中:整页锁定列宽光标并禁用选择(baize 同款手感) */
+:global(body.dock-resizing),
+:global(body.dock-resizing *) {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+@media (max-width: 900px) {
+  .chat__dock {
+    position: fixed;
+    inset: 0;
+    width: 100% !important;
+    z-index: 60;
+  }
+
+  .chat__dock-handle {
+    display: none;
+  }
 }
 
 </style>

@@ -81,7 +81,7 @@ function onMessage(event) {
 
 watch(() => [props.visible, props.app?.appId], ([visible]) => {
   if (visible) void loadPreview()
-})
+}, { immediate: true })
 
 onMounted(() => window.addEventListener('message', onMessage))
 onBeforeUnmount(() => window.removeEventListener('message', onMessage))
@@ -121,23 +121,14 @@ defineExpose({ reload })
 
 <style scoped lang="scss">
 .app-preview {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 30;
-  width: min(46vw, 760px);
-  min-width: 380px;
+  /* 侧栏内的一块面板:定位与宽度由 ChatView 的 .chat__dock 负责(不覆盖聊天区) */
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated, #ffffff);
-  border-left: 1px solid var(--accent-border, #dbe3f0);
-  box-shadow: -10px 0 36px rgba(15, 23, 42, 0.14);
-
-  @media (max-width: 900px) {
-    width: 100vw;
-    min-width: 0;
-  }
 }
 
 .app-preview__header {
