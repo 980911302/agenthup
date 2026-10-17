@@ -433,8 +433,13 @@ defineExpose({ reload })
       <!--
         应用内助手:常驻在应用右下角(圆形气泡),展开成浮卡 —— 对齐 baize 的 AppAssistant,
         它是 iframe 的兄弟节点,不需要顶栏开关。没有助手时组件自己什么都不渲染。
+
+        **纯净模式也要挂**:baize 的全屏预览页(`LightAppHost` + `AppAssistant`)同样带助手,
+        它只在匿名打开时才不挂。我们这一页是登录用户开的(preview 票据),助手本来就按
+        调用者解析(每人一个运行项目),没有理由摘掉 —— 之前这里跟着顶栏一起隐藏是错的。
+        页面桥(页面读取/操作/截图)在 bare 下照常绑定,所以助手的页面工具在这儿同样可用。
       -->
-      <AppAssistantPanel v-if="!bare" :assistant="assistantContext" :app-name="appName" />
+      <AppAssistantPanel :assistant="assistantContext" :app-name="appName" />
     </div>
 
     <!-- 发布 -->
