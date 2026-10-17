@@ -286,6 +286,33 @@ async function copyPublishUrl() {
   }
 }
 
+/**
+ * 内部协作链接:登录态打开,**有助手、有数据**,各自独立(与公网发布是两套东西)。
+ *
+ * <p>公网域名那边是匿名静态快照(`/ai/app/site/**` 原样吐文件),没有宿主就没有助手,
+ * 也没有数据令牌 —— 所以这条链路只能放在这里给,不能指望公网地址上有助手。
+ */
+const internalLink = computed(() => {
+  const appId = effectiveAppId.value
+  if (!appId) return ''
+  const { origin, pathname } = globalThis.location
+  return `${origin}${pathname}#/app/${appId}`
+})
+
+/** 复制成功后的短暂反馈(1.6s 复原) */
+const linkCopied = ref(false)
+let linkCopiedTimer = null
+
+async function copyInternalLink() {
+  if (!(await copyText(internalLink.value))) {
+    toast('复制失败,请手动选中复制')
+    return
+  }
+  linkCopied.value = true
+  if (linkCopiedTimer) clearTimeout(linkCopiedTimer)
+  linkCopiedTimer = setTimeout(() => { linkCopied.value = false }, 1600)
+}
+
 function closePublish() {
   publishOpen.value = false
   publishRecord.value = null
@@ -351,6 +378,7 @@ const verifyClass = computed(() => {
 
 onMounted(() => window.addEventListener('message', onMessage))
 onBeforeUnmount(() => {
+  if (linkCopiedTimer) clearTimeout(linkCopiedTimer)
   window.removeEventListener('message', onMessage)
   // 面板销毁:摘掉页面桥并让在途请求失败,避免助手工具挂在一个已经没了的页面
   failPendingCalls('应用预览已关闭')
@@ -472,6 +500,35 @@ defineExpose({ reload })
 
             <template v-else>
               <div class="app-sheet__section">
+                <span class="app-sheet__label">内部协作链接(登录后可用,带助手)</span>
+                <div class="app-sheet__row">
+                  <div class="app-field app-field--link">
+                    <input
+                      class="app-field__input"
+                      :value="internalLink"
+                      readonly
+                      spellcheck="false"
+                      @focus="$event.target.select()"
+                    />
+                  </div>
+                  <button type="button" class="app-btn app-btn--primary" @click="copyInternalLink">
+                    <svg v-if="linkCopied" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M4 12.5l5 5L20 6.5"/>
+                    </svg>
+                    <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="9" y="9" width="11" height="11" rx="2"/>
+                      <path d="M5 15V5a2 2 0 0 1 2-2h8"/>
+                    </svg>
+                    <span>{{ linkCopied ? '已复制' : '复制' }}</span>
+                  </button>
+                </div>
+                <p class="app-hint">
+                  同平台<b>已登录</b>的人打开就能用,<b>每人有自己的助手与历史</b>(互不可见)。
+                  没登录会先去登录,登录后自动回到这个应用。
+                </p>
+              </div>
+
+              <div class="app-sheet__section">
                 <label class="app-sheet__label" for="publish-domain">域名前缀</label>
                 <div class="app-field">
                   <input
@@ -507,7 +564,10 @@ defineExpose({ reload })
                     </svg>
                   </button>
                 </div>
-                <p class="app-hint">版本 {{ publishRecord.appVersion || '—' }} · {{ publishRecord.fileCount || 0 }} 个文件</p>
+                <p class="app-hint">
+                  版本 {{ publishRecord.appVersion || '—' }} · {{ publishRecord.fileCount || 0 }} 个文件。
+                  公网站点是<b>匿名静态页</b>:谁都能打开,但没有登录身份,也<b>没有助手</b> —— 要带助手请用上面的内部链接。
+                </p>
                 <p v-if="publishRecord.verifyStatus === 'FAILED'" class="app-warn">{{ publishRecord.message }}</p>
               </div>
 
@@ -916,6 +976,13 @@ defineExpose({ reload })
     color: var(--ai-text3, #94a3b8);
     font-family: inherit;
   }
+}
+
+/* 链接行:输入框那侧要能撑开(与域名那一行同一个壳,只是没有后缀) */
+.app-field--link {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
 }
 
 .app-field__suffix {
