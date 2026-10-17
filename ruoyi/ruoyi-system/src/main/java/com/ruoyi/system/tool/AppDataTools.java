@@ -58,7 +58,7 @@ public class AppDataTools
             + "表名与字段名以小写字母开头,仅小写字母/数字/下划线。建表前可先用 appDataListTables 看现状。")
     public String appDataCreateTable(
             @ToolParam(description = "表名,如 orders") String table,
-            @ToolParam(description = "字段列表;每项含 name/type,可选 nullable(默认 true)与 defaultValue") List<AppDataColumnSpec> columns)
+            @ToolParam(description = "字段列表;每项含 name/type,可选 nullable(默认 true)与 defaultValue。defaultValue **只支持** now() / gen_random_uuid() / 数字 / true / false —— 字符串字面量(如 portrait、new)会被拒绝,需要固定初始值时请写进插入语句或由页面兜底") List<AppDataColumnSpec> columns)
     {
         AiApp app = currentApp();
         appDataService.createTable(app.getAppId(), table, toColumns(columns));

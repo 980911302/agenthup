@@ -161,8 +161,21 @@ public class AiAppAssistantService
         update.setRuntimeAgentId(agent.getAgentId());
         update.setUpdateBy(username);
         aiAppMapper.updateAiApp(update);
-        log.info("应用助手已创建: appId={} agentId={} tools={}",
-                app.getAppId(), agent.getAgentId(), toolIds.size());
+        // 写完必须回读校验:updateAiApp 的 SET 是逐列 <if> 拼的,漏一列不会报错,
+        // 只会静默不写 —— 现象是「助手建出来了、应用却不认它、界面永远没有助手」。
+        // 真实踩过一次(runtime_agent_id 漏在 update 里),所以这里留一道响亮的护栏。
+        AiApp persisted = aiAppMapper.selectAiAppById(app.getAppId());
+        if (persisted == null || !agent.getAgentId().equals(persisted.getRuntimeAgentId()))
+        {
+            log.error("应用助手写回失败:ai_app.runtime_agent_id 没更新(检查 updateAiApp 的 SET 是否漏列)"
+                    + " appId={} agentId={} actual={}", app.getAppId(), agent.getAgentId(),
+                    persisted == null ? null : persisted.getRuntimeAgentId());
+        }
+        else
+        {
+            log.info("应用助手已创建: appId={} agentId={} tools={}",
+                    app.getAppId(), agent.getAgentId(), toolIds.size());
+        }
         return agent;
     }
 

@@ -94,6 +94,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <trim prefix="set" suffixOverrides=",">
             <if test="appName != null and appName != ''">app_name = #{appName},</if>
             <if test="description != null">description = #{description},</if>
+            <!-- 应用内助手的绑定。漏掉这一列会让 ensureAgent 的写回静默失效:
+                 助手建出来了、但应用不认它,界面就永远没有助手(2026-10-17 真实踩过) -->
+            <if test="runtimeAgentId != null">runtime_agent_id = #{runtimeAgentId},</if>
             <if test="updateBy != null and updateBy != ''">update_by = #{updateBy},</if>
             update_time = sysdate()
         </trim>
