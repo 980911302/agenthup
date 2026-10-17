@@ -27,7 +27,7 @@ const props = defineProps({
    * 纯净模式:只留应用本身(没有顶栏、没有助手浮窗)。
    *
    * <p>给「在新窗口打开预览」用(`#/preview/{appId}`):那一页就是给人看/给客户看的应用,
-   * 顶栏那一排分享、发布、链接对它没有意义。iframe 数据上下文握手、错误态、刷新遮罩
+   * 顶栏那一排发布/刷新/收起对它没有意义。iframe 数据上下文握手、错误态、刷新遮罩
    * 仍然复用本组件 —— 另写一份必然走偏。
    */
   bare: { type: Boolean, default: false }
@@ -69,8 +69,8 @@ function apiBase() {
 }
 
 /**
- * 读发布状态。面板一打开就取一次 —— 分享面板的「已发布到公网」与头部按钮的高亮
- * 都依赖它,只在打开发布弹层时才加载会让这两处永远是空的。
+ * 读发布状态。面板一打开就取一次 —— 顶栏「发布」按钮的高亮与发布弹层里的
+ * 「当前线上」都依赖它;只在打开发布弹层时才加载,按钮就会一直是灭的。
  * 非归属人或未开启发布时会失败,静默即可(不是错误)。
  */
 async function loadPublishState() {
@@ -256,35 +256,6 @@ function openPublish() {
   }).catch(() => {}).finally(() => { publishLoading.value = false })
 }
 
-/** 分享面板开关 */
-const shareOpen = ref(false)
-/** 复制成功后的短暂反馈(1.6s 后自动复原) */
-const copied = ref(false)
-let copiedTimer = null
-
-/**
- * 内部分享链接:只带 appId。
- *
- * <p>同平台任何已登录用户打开都能用,各自拥有自己的助手(运行项目按 (app,user) 唯一)。
- * 与「发布」的区别:分享是登录态内网协作,**有助手**;发布是公网匿名静态站点,**没有助手**。
- */
-const shareLink = computed(() => {
-  const appId = effectiveAppId.value
-  if (!appId) return ''
-  const { origin, pathname } = globalThis.location
-  return origin + pathname + '#/app/' + appId
-})
-
-function openShare() {
-  shareOpen.value = true
-}
-
-function flashCopied() {
-  copied.value = true
-  if (copiedTimer) clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => { copied.value = false }, 1600)
-}
-
 /** 复制文本:优先 clipboard,非安全上下文(局域网 http)退化成选中复制 */
 async function copyText(text) {
   if (!text) return false
@@ -307,14 +278,6 @@ async function copyText(text) {
   }
 }
 
-async function copyShare() {
-  if (await copyText(shareLink.value)) {
-    flashCopied()
-  } else {
-    toast('复制失败,请手动选中复制')
-  }
-}
-
 async function copyPublishUrl() {
   if (await copyText(publishRecord.value?.entryUrl)) {
     toast('已复制公网地址')
@@ -322,7 +285,6 @@ async function copyPublishUrl() {
     toast('复制失败,请手动复制')
   }
 }
-
 
 function closePublish() {
   publishOpen.value = false
@@ -408,13 +370,6 @@ defineExpose({ reload })
       </div>
 
       <div class="app-preview__actions">
-        <button type="button" class="icon-btn" title="分享给同事(同平台已登录即可用)" aria-label="分享" @click="openShare">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.8 5.13"/>
-            <path d="M14 11a5 5 0 0 0-7.07 0L4.8 13.12a5 5 0 0 0 7.07 7.07l1.32-1.32"/>
-          </svg>
-        </button>
-
         <button
           v-if="isOwner"
           type="button"
@@ -481,76 +436,6 @@ defineExpose({ reload })
       -->
       <AppAssistantPanel v-if="!bare" :assistant="assistantContext" :app-name="appName" />
     </div>
-
-    <!-- 分享:v-if 而不是 v-show,配合 app-modal 过渡(项目统一的弹层动效) -->
-    <Transition name="app-modal">
-      <div v-if="shareOpen" class="app-modal" @click.self="shareOpen = false">
-        <section class="app-sheet" data-dialog-surface role="dialog" aria-modal="true" aria-label="分享应用">
-          <header class="app-sheet__head">
-            <span class="app-sheet__icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.8 5.13"/>
-                <path d="M14 11a5 5 0 0 0-7.07 0L4.8 13.12a5 5 0 0 0 7.07 7.07l1.32-1.32"/>
-              </svg>
-            </span>
-            <div class="app-sheet__titles">
-              <strong>分享应用</strong>
-              <p>同平台已登录的人打开就能用,各自拥有自己的助手</p>
-            </div>
-            <button type="button" class="app-sheet__close" aria-label="关闭" @click="shareOpen = false">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-                <path d="M6 6l12 12M18 6L6 18"/>
-              </svg>
-            </button>
-          </header>
-
-          <div class="app-sheet__body">
-            <div class="app-sheet__section">
-              <span class="app-sheet__label">内部分享链接</span>
-              <div class="app-field">
-                <input
-                  class="app-field__input"
-                  :value="shareLink"
-                  readonly
-                  spellcheck="false"
-                  @focus="$event.target.select()"
-                />
-                <button type="button" class="app-btn app-btn--primary" @click="copyShare">
-                  <svg v-if="!copied" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="9" y="9" width="11" height="11" rx="2"/>
-                    <path d="M5 15V5a2 2 0 0 1 2-2h8"/>
-                  </svg>
-                  <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M4 12.5l5 5L20 6.5"/>
-                  </svg>
-                  <span>{{ copied ? '已复制' : '复制链接' }}</span>
-                </button>
-              </div>
-            </div>
-
-            <ul class="app-hints">
-              <li>打开的人<b>按他自己的身份</b>使用这个应用,数据权限跟着他走。</li>
-              <li>每人有<b>独立的助手</b>:历史对话与运行空间互不可见。</li>
-              <li>链接只带应用编号,不需要逐个授权;没登录会先去登录,登录后自动回到这个应用。</li>
-            </ul>
-
-            <div v-if="publishRecord?.entryUrl" class="app-sheet__section app-sheet__section--note">
-              <span class="app-sheet__label">已发布到公网</span>
-              <a class="app-link" :href="publishRecord.entryUrl" target="_blank" rel="noopener">{{ publishRecord.entryUrl }}</a>
-              <p class="app-hint">
-                公网站点是<b>匿名静态页面</b>:谁都能打开,但没有登录身份,也<b>没有助手</b>。
-                要和同事在内网协作,用上面的分享链接。
-              </p>
-            </div>
-          </div>
-
-          <footer class="app-sheet__foot">
-            <span class="app-sheet__spacer"></span>
-            <button type="button" class="app-btn" @click="shareOpen = false">关闭</button>
-          </footer>
-        </section>
-      </div>
-    </Transition>
 
     <!-- 发布 -->
     <Transition name="app-modal">
@@ -840,7 +725,7 @@ defineExpose({ reload })
 }
 
 /* ============================================================
-   弹层体系:分享与发布共用一套壳,避免两处各写一遍
+   发布弹层的壳(整套 app-modal / app-sheet 样式)
    动效走项目既有的 app-modal 过渡(见 style.css),卡片加 data-dialog-surface
    ============================================================ */
 .app-modal {
@@ -1104,19 +989,6 @@ defineExpose({ reload })
 }
 
 /* ---------- 文字 ---------- */
-.app-hints {
-  margin: 0;
-  padding: 0 0 0 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--ai-text3, #64748b);
-
-  li::marker { color: var(--accent, #2563eb); }
-}
-
 .app-hint {
   margin: 0;
   font-size: 12px;
