@@ -34,6 +34,7 @@ import com.ruoyi.system.domain.AiAppTemplate;
 import com.ruoyi.system.domain.AiChatSession;
 import com.ruoyi.system.mapper.AiAppMapper;
 import com.ruoyi.system.service.IAiAppService;
+import com.ruoyi.system.service.IAiAppPublishService;
 import com.ruoyi.system.service.IAiAppTemplateService;
 import com.ruoyi.system.tool.AiToolProperties;
 import com.ruoyi.system.tool.WorkspaceSandbox;
@@ -108,6 +109,9 @@ public class AiAppServiceImpl implements IAiAppService
 
     @Autowired
     private AiAppAssistantService aiAppAssistantService;
+
+    @Autowired
+    private IAiAppPublishService aiAppPublishService;
 
     public AiAppServiceImpl()
     {
@@ -240,6 +244,105 @@ public class AiAppServiceImpl implements IAiAppService
                 appDataProperties.getPublicUrl(), AppDataService.schemaName(app.getAppId()),
                 token.expiresAtEpochSeconds(), "/ai/app/preview/" + ticket + "/index.html",
                 owner, assistant);
+    }
+
+    // ==================== 级联删除(会话/项目被删) ====================
+
+    @Override
+    public void deleteAppBoundToSession(String sessionId)
+    {
+        if (StringUtils.isEmpty(sessionId))
+        {
+            return;
+        }
+        AiApp app;
+        try
+        {
+            app = aiAppMapper.selectAiAppBySessionId(sessionId);
+        }
+        catch (RuntimeException e)
+        {
+            log.warn("按会话查应用失败,跳过级联删除: sessionId={} cause={}", sessionId, e.getMessage());
+            return;
+        }
+        removeAppCompletely(app, "会话删除");
+    }
+
+    @Override
+    public void deleteAppBoundToProject(Long projectId)
+    {
+        if (projectId == null)
+        {
+            return;
+        }
+        AiApp app;
+        try
+        {
+            app = aiAppMapper.selectAiAppByProjectId(projectId);
+        }
+        catch (RuntimeException e)
+        {
+            log.warn("按项目查应用失败,跳过级联删除: projectId={} cause={}", projectId, e.getMessage());
+            return;
+        }
+        removeAppCompletely(app, "项目删除");
+    }
+
+    /**
+     * 彻底删除一个应用及其所有衍生资源。
+     *
+     * <p>顺序有讲究:先切外部资源(数据空间 / 发布站点 / 助手与运行空间),最后删应用行。
+     * 反过来的话,一旦中间失败就再也找不到 appId,孤儿资源永远清不掉 ——
+     * 而应用行留着至少还能靠重试补一刀。
+     *
+     * <p>每一步单独 try/catch:删目录或 drop schema 失败不该挡住其它步骤,
+     * 但都要留日志(静默吞掉就会变成「空间还在、应用没了」的谜团)。
+     */
+    private void removeAppCompletely(AiApp app, String reason)
+    {
+        if (app == null || app.getAppId() == null)
+        {
+            return;
+        }
+        Long appId = app.getAppId();
+        try
+        {
+            // 1) 助手 + 各使用者的运行空间 + 运行项目
+            aiAppAssistantService.removeForDeletedApp(app);
+        }
+        catch (RuntimeException e)
+        {
+            log.warn("清理应用助手失败: appId={} reason={} cause={}", appId, reason, e.getMessage());
+        }
+        try
+        {
+            // 2) 已发布站点(物理删行 + 删目录;未发布则静默)
+            aiAppPublishService.unpublishForDeletedApp(appId);
+        }
+        catch (RuntimeException e)
+        {
+            log.warn("下线已发布站点失败: appId={} cause={}", appId, e.getMessage());
+        }
+        try
+        {
+            // 3) 数据空间:drop schema(含其中的表)并删除应用角色
+            appDataService.dropAppData(appId);
+        }
+        catch (RuntimeException e)
+        {
+            log.warn("回收应用数据空间失败: appId={} cause={}", appId, e.getMessage());
+        }
+        try
+        {
+            // 4) 应用行。用物理删:唯一键 uk_ai_app_session/uk_ai_app_project 是占位用的,
+            //    软删会让「同一会话再也建不了新应用」。
+            aiAppMapper.deletePhysicalById(appId);
+            log.info("应用已随{}彻底删除: appId={} appName={}", reason, appId, app.getAppName());
+        }
+        catch (RuntimeException e)
+        {
+            log.warn("删除应用行失败: appId={} cause={}", appId, e.getMessage());
+        }
     }
 
     /** 当前登录用户名;非 Web 上下文(如单测)退化成应用的创建者。 */

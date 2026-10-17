@@ -176,6 +176,24 @@ public class AiAppPublishServiceImpl implements IAiAppPublishService
     }
 
     @Override
+    public void unpublishForDeletedApp(Long appId)
+    {
+        if (appId == null)
+        {
+            return;
+        }
+        AiAppPublish record = aiAppPublishMapper.selectByAppId(appId);
+        if (record == null)
+        {
+            // 没发布过是常态,不是错误
+            return;
+        }
+        aiAppPublishMapper.deleteByAppId(appId);
+        deleteRecursively(safeSiteDir(record.getDomain()));
+        log.info("应用已删除,发布同步下线: appId={} domain={}", appId, record.getDomain());
+    }
+
+    @Override
     public List<AiAppPublish> selectByOwner(Long userId)
     {
         return userId == null ? List.of() : aiAppPublishMapper.selectByOwner(userId);

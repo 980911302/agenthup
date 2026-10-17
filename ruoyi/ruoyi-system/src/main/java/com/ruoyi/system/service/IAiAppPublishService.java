@@ -46,6 +46,14 @@ public interface IAiAppPublishService
      */
     AiAppPublish unpublish(Long appId, Long userId, String username);
 
+    /**
+     * 删除应用时连带下线:不校验归属(调用点是系统级清理),未发布则静默返回。
+     *
+     * <p>撤销发布必须是物理删行 + 删目录 —— {@code uk_ai_app_publish_domain} 是唯一键,
+     * 软删会继续占着域名。
+     */
+    void unpublishForDeletedApp(Long appId);
+
     /** 某用户所有发布记录(列表页回填) */
     List<AiAppPublish> selectByOwner(Long userId);
 

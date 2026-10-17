@@ -12,6 +12,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.system.ai.session.SessionAccessGuard;
 import com.ruoyi.system.domain.AiProject;
 import com.ruoyi.system.mapper.AiProjectMapper;
+import com.ruoyi.system.service.IAiAppService;
 import com.ruoyi.system.service.IAiChatSessionService;
 import com.ruoyi.system.service.IAiProjectService;
 import com.ruoyi.system.tool.AiToolProperties;
@@ -43,6 +44,16 @@ public class AiProjectServiceImpl implements IAiProjectService
 
     @Autowired(required = false)
     private RemoteWorkspaceService remoteWorkspaceService;
+
+    /**
+     * 应用服务:仅用于「删项目 → 连带删项目绑定的应用」。
+     *
+     * <p>会话绑定的应用走会话删除路径(deleteAiProjectById 会逐个删会话);
+     * 这里处理的是 {@code ai_app.project_id} 绑定的那个 —— 它的 session_id 为空,
+     * 会话删除碰不到它,不在这里删就会永久残留。
+     */
+    @Autowired(required = false)
+    private IAiAppService aiAppService;
 
     @Override
     public AiProject selectAiProjectById(Long projectId)
@@ -91,7 +102,43 @@ public class AiProjectServiceImpl implements IAiProjectService
         }
         int rows = aiProjectMapper.deleteAiProjectById(projectId);
         scheduleWorkspaceCleanup(projectId);
+        scheduleAppCleanup(projectId);
         return rows;
+    }
+
+    /** 提交后连带删除项目绑定的应用(数据空间/助手/运行空间/发布站点/应用行)。 */
+    private void scheduleAppCleanup(Long projectId)
+    {
+        if (aiAppService == null)
+        {
+            return;
+        }
+        Runnable cleanup = () -> {
+            try
+            {
+                aiAppService.deleteAppBoundToProject(projectId);
+            }
+            catch (Exception e)
+            {
+                // DB 删除已提交,清理失败不能反向伪装成事务失败,但必须留痕
+                log.warn("级联删除项目绑定的应用失败 projectId={}: {}", projectId, e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive())
+        {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization()
+            {
+                @Override
+                public void afterCommit()
+                {
+                    cleanup.run();
+                }
+            });
+        }
+        else
+        {
+            cleanup.run();
+        }
     }
 
     private void scheduleWorkspaceCleanup(Long projectId)

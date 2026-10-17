@@ -60,4 +60,19 @@ public interface IAiAppService
      * <p>入口路径里的预览票据有效期 10 分钟、可重复使用(页面 + 子资源共用),到期后重新调用本方法换新。
      */
     AiAppOpenResult openApp(Long appId, Long userId);
+
+    /**
+     * **会话被删除时**连带删除它绑定的应用。
+     *
+     * <p>应用是「会话/项目的产物」:会话没了,它就没有归属者了。连同数据空间
+     * (PG schema)、应用内助手、各使用者的运行空间与运行项目、已发布站点一起清掉 ——
+     * 只删应用行会留下大量孤儿。
+     *
+     * <p>调用方必须在**事务提交后**调(见 AiChatSessionServiceImpl 的 afterCommit 钩子):
+     * drop schema、删目录都是不可回滚的副作用。
+     */
+    void deleteAppBoundToSession(String sessionId);
+
+    /** 项目被删除时连带删除它绑定的应用(会话绑定的那条由会话删除路径负责)。 */
+    void deleteAppBoundToProject(Long projectId);
 }

@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -45,6 +46,7 @@ import com.ruoyi.system.domain.AiApp;
 import com.ruoyi.system.domain.AiAppTemplate;
 import com.ruoyi.system.domain.AiChatSession;
 import com.ruoyi.system.mapper.AiAppMapper;
+import com.ruoyi.system.service.IAiAppPublishService;
 import com.ruoyi.system.service.IAiAppTemplateService;
 import com.ruoyi.system.tool.AiToolProperties;
 import com.ruoyi.system.tool.WorkspaceScopeService;
@@ -67,6 +69,7 @@ class AiAppServiceImplTest
     private AppDataProperties appDataProperties;
     private AiAppPreviewService aiAppPreviewService;
     private AiAppAssistantService aiAppAssistantService;
+    private IAiAppPublishService aiAppPublishService;
     private WorkspaceScopeService workspaceScopeService;
     private AiAppServiceImpl service;
 
@@ -83,6 +86,7 @@ class AiAppServiceImplTest
         aiAppPreviewService = mock(AiAppPreviewService.class);
         workspaceScopeService = mock(WorkspaceScopeService.class);
         aiAppAssistantService = mock(AiAppAssistantService.class);
+        aiAppPublishService = mock(IAiAppPublishService.class);
 
         service = new AiAppServiceImpl();
         ReflectionTestUtils.setField(service, "aiAppMapper", appMapper);
@@ -93,6 +97,7 @@ class AiAppServiceImplTest
         ReflectionTestUtils.setField(service, "aiAppPreviewService", aiAppPreviewService);
         ReflectionTestUtils.setField(service, "workspaceScopeService", workspaceScopeService);
         ReflectionTestUtils.setField(service, "aiAppAssistantService", aiAppAssistantService);
+        ReflectionTestUtils.setField(service, "aiAppPublishService", aiAppPublishService);
         ReflectionTestUtils.setField(service, "aiToolProperties", new AiToolProperties());
     }
 
@@ -330,6 +335,65 @@ class AiAppServiceImplTest
         assertThrows(ServiceException.class, () -> service.openApp(9L, USER_ID));
         verify(appDataService, never()).mintToken(anyLong(), anyLong(), any());
         verify(aiAppPreviewService, never()).issueTicket(anyLong(), anyLong());
+    }
+
+    // ==================== 级联删除(会话/项目被删) ====================
+
+    @Test
+    void deletingSessionCascadesAppSpaceAssistantAndRow()
+    {
+        AiApp bound = app(5L);
+        when(appMapper.selectAiAppBySessionId(SESSION_ID)).thenReturn(bound);
+
+        service.deleteAppBoundToSession(SESSION_ID);
+
+        verify(aiAppAssistantService).removeForDeletedApp(bound);
+        verify(aiAppPublishService).unpublishForDeletedApp(5L);
+        verify(appDataService).dropAppData(5L);
+        verify(appMapper).deletePhysicalById(5L);
+    }
+
+    @Test
+    void cascadeIsNoopWhenSessionHasNoApp()
+    {
+        when(appMapper.selectAiAppBySessionId(SESSION_ID)).thenReturn(null);
+
+        service.deleteAppBoundToSession(SESSION_ID);
+
+        verify(appDataService, never()).dropAppData(anyLong());
+        verify(appMapper, never()).deletePhysicalById(anyLong());
+        verify(aiAppAssistantService, never()).removeForDeletedApp(any());
+    }
+
+    /**
+     * 中间一步失败不能挡住应用行删除。
+     *
+     * <p>否则会留下「打不开、也删不掉」的僵尸应用:数据空间已经没了,
+     * 行还在,唯一键继续占着那个会话,用户再也没法为它重建应用。
+     */
+    @Test
+    void cascadeStillDeletesAppRowWhenSpaceDropFails()
+    {
+        AiApp bound = app(5L);
+        when(appMapper.selectAiAppBySessionId(SESSION_ID)).thenReturn(bound);
+        doThrow(new RuntimeException("pg down")).when(appDataService).dropAppData(5L);
+
+        service.deleteAppBoundToSession(SESSION_ID);
+
+        verify(appMapper).deletePhysicalById(5L);
+    }
+
+    /** 项目绑定的应用 session_id 为空,只能靠项目删除路径清理。 */
+    @Test
+    void deletingProjectCascadesProjectBoundApp()
+    {
+        AiApp bound = app(5L);
+        when(appMapper.selectAiAppByProjectId(9L)).thenReturn(bound);
+
+        service.deleteAppBoundToProject(9L);
+
+        verify(appDataService).dropAppData(5L);
+        verify(appMapper).deletePhysicalById(5L);
     }
 
     @Test

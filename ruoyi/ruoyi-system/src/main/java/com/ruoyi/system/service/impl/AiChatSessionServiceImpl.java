@@ -29,6 +29,7 @@ import com.ruoyi.system.mapper.AiChatSessionKbMapper;
 import com.ruoyi.system.mapper.AiChatSessionMapper;
 import com.ruoyi.system.mapper.AiChatSpecialEventMapper;
 import com.ruoyi.system.mapper.AiLlmCallMapper;
+import com.ruoyi.system.service.IAiAppService;
 import com.ruoyi.system.service.IAiChatSessionService;
 import com.ruoyi.system.tool.AiToolProperties;
 import com.ruoyi.system.tool.RemoteWorkspaceService;
@@ -85,6 +86,15 @@ public class AiChatSessionServiceImpl implements IAiChatSessionService
 
     @Autowired(required = false)
     private RemoteWorkspaceService remoteWorkspaceService;
+
+    /**
+     * 应用服务:仅用于「删会话 → 连带删应用」。
+     *
+     * <p>不会形成循环依赖:AiAppServiceImpl 依赖的是 mapper 与 SessionAccessGuard,
+     * 不依赖本 Service。用 required=false 是为了在只装部分模块时(如单测切片)不炸。
+     */
+    @Autowired(required = false)
+    private IAiAppService aiAppService;
 
     @Autowired
     private AiChatSessionKbMapper aiChatSessionKbMapper;
@@ -280,6 +290,31 @@ public class AiChatSessionServiceImpl implements IAiChatSessionService
         {
             deleteWorkspaceDir(sessionId);
             deleteRemoteWorkspaceDir(sessionId);
+        }
+        // 会话没了,它绑定的应用就没有归属者了 → 连带删应用、数据空间、助手、运行空间、发布站点。
+        // 放在提交后执行(本方法就是 afterCommit 回调),drop schema 与删目录都不可回滚。
+        cascadeDeleteApp(sessionId);
+    }
+
+    /**
+     * 级联删除会话绑定的应用。
+     *
+     * <p>失败只记日志:DB 里的会话已经删了,不能反向伪装成事务失败。
+     * 但必须留痕 —— 静默吞掉会变成「应用还在、却没人能进去」的谜团。
+     */
+    private void cascadeDeleteApp(String sessionId)
+    {
+        if (aiAppService == null)
+        {
+            return;
+        }
+        try
+        {
+            aiAppService.deleteAppBoundToSession(sessionId);
+        }
+        catch (Exception e)
+        {
+            log.warn("级联删除会话绑定的应用失败 sessionId={}: {}", sessionId, e.getMessage());
         }
     }
 
