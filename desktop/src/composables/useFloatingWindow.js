@@ -13,7 +13,7 @@
  * 连 ChatBody 的 props 一起过一遍);② 把新的 width/height 写回 DOM,触发整棵子树重排。
  * 面板里挂着消息列表、Markdown、输入框,这个代价远超一帧预算,表现就是「拉大很卡」。
  *
- * <p>现在改成:期间只写 DOM style(在下一帧的 rAF 里合批,连续指针事件只算一次),
+ * <p>现在改成:期间只写 DOM style(同步跟着事件走,不套 rAF —— 见 track 的注释),
  * 指针抬起时才把最终几何提交回 ref —— 那是**一次**渲染,而不是每帧一次。
  * 组件侧配 `.is-resizing`(见 AppAssistantPanel)把过渡、大阴影一并摘掉,重排只剩几何。
  */
@@ -101,13 +101,28 @@ export function useFloatingWindow(options = {}) {
     return Math.min(Math.max(value, lo), hi)
   }
 
-  /** 把当前几何固化成显式 left/top:第一次拖动前需要先知道自己在哪 */
+  /**
+   * 把当前几何固化成显式 left/top:第一次拖动前需要先知道自己在哪。
+   *
+   * <p>用两者的**实际矩形**相减,而不是 `容器宽 - width`:后者在边框、滚动偏移、
+   * 小数像素下会差一两像素,按下的瞬间窗口会跳一下(拖动一开始就不跟手了)。
+   */
   function freeze(el) {
     if (position.value) return position.value
-    const host = hostSize(el)
-    const left = Math.max(0, host.w - width.value)
-    const top = Math.max(0, host.h - height.value)
-    position.value = { left, top }
+    const host = el?.parentElement
+    if (!el || !host) {
+      position.value = {
+        left: Math.max(0, globalThis.innerWidth - width.value),
+        top: Math.max(0, globalThis.innerHeight - height.value)
+      }
+      return position.value
+    }
+    const hostRect = host.getBoundingClientRect()
+    const rect = el.getBoundingClientRect()
+    position.value = {
+      left: Math.max(0, rect.left - hostRect.left - host.clientLeft),
+      top: Math.max(0, rect.top - hostRect.top - host.clientTop)
+    }
     return position.value
   }
 
@@ -120,39 +135,49 @@ export function useFloatingWindow(options = {}) {
   }
 
   /**
-   * 指针跟随:rAF 合批 + 全局光标 + 交互结束清理。
+   * 指针跟随:指针捕获 + 直写 DOM + 全局光标 + 交互结束清理。
    *
-   * @param el     尺寸要写到哪个元素上
-   * @param onMove 每帧一次(已合批),参数是最后一次 pointermove 事件
-   * @param onEnd  松手时调用一次(把临时几何提交回 ref)
-   * @param cursor 交互期间的光标
+   * <p><b>指针捕获是这里的关键。</b>浮卡是应用预览 iframe 的兄弟节点,而 iframe 覆盖整个
+   * 预览区 —— 往外拉窗口时指针一定会离开卡片、落到 iframe 上。iframe 是独立文档,会
+   * 直接吞掉 pointermove / pointerup:父页面从此收不到任何事件,表现就是「跟两下就冻住,
+   * 指针挪回来再猛然跳一下」,而且松手事件丢失后 is-ia-dragging 会一直留在 <html> 上
+   * (整页不能选中、光标一直抓手)。实测 12 次指针移动只收到 1 次。
+   * 在按下时对卡片本身 setPointerCapture,事件就会一直重定向到它,跨 iframe、跨窗口边界都不断。
+   *
+   * @param el        尺寸要写到哪个元素上(也是捕获指针的元素)
+   * @param onMove    每个 pointermove 调用一次(直接写 style,不排队)
+   * @param onEnd     松手时调用一次(把临时几何提交回 ref)
+   * @param cursor    交互期间的光标
+   * @param pointerId 按下时的 pointerId(捕获用)
    */
-  function track(el, { onMove, onEnd, cursor }) {
+  function track(el, { onMove, onEnd, cursor, pointerId }) {
     dragging.value = true
     const root = globalThis.document?.documentElement
-    let frame = 0
-    let pending = null
-    const flush = () => {
-      frame = 0
-      const fn = pending
-      pending = null
-      if (fn) fn()
-    }
-    const move = event => {
-      // 事件对象不池化,但只在下一帧消费,所以保留引用即可
-      pending = () => onMove(event)
-      if (!frame) frame = globalThis.requestAnimationFrame(flush)
-    }
+    /**
+     * 直接跟着事件改 style —— 不套 rAF。
+     *
+     * <p>写 style 只是标记失效,**不会触发同步布局**(只有读几何才会),浏览器在帧边界
+     * 统一布局一次,所以「一帧多事件」并不会多算几遍;而套一层 rAF 反而让窗口比指针
+     * 晚一帧(120Hz 上 8ms),跟手度更差。
+     */
+    const move = event => onMove(event)
+    let finished = false
     const finish = () => {
-      // 松手那一帧还没跑的话先补上,保证提交的几何跟指针最后位置一致
-      if (frame) {
-        globalThis.cancelAnimationFrame(frame)
-        flush()
-      }
+      // pointerup / lostpointercapture / blur 都可能先到,只收尾一次
+      if (finished) return
+      finished = true
       globalThis.removeEventListener('pointermove', move)
       globalThis.removeEventListener('pointerup', finish)
       globalThis.removeEventListener('pointercancel', finish)
+      globalThis.removeEventListener('lostpointercapture', finish)
       globalThis.removeEventListener('blur', finish)
+      if (pointerId != null) {
+        try {
+          if (el.hasPointerCapture?.(pointerId)) el.releasePointerCapture(pointerId)
+        } catch (_) {
+          // 捕获已随 pointerup 自动释放
+        }
+      }
       if (root) {
         root.classList.remove('is-ia-dragging')
         root.style.removeProperty('--ia-drag-cursor')
@@ -166,9 +191,19 @@ export function useFloatingWindow(options = {}) {
       root.classList.add('is-ia-dragging')
       if (cursor) root.style.setProperty('--ia-drag-cursor', cursor)
     }
+    // 捕获:事件从此刻起只发给卡片,指针压到 iframe 上也不会被吞(见方法注释)
+    if (pointerId != null) {
+      try {
+        el.setPointerCapture?.(pointerId)
+      } catch (_) {
+        // 指针已经抬起(极快的点击)/ 老浏览器:退回普通 window 监听
+      }
+    }
     globalThis.addEventListener('pointermove', move, { passive: true })
     globalThis.addEventListener('pointerup', finish)
     globalThis.addEventListener('pointercancel', finish)
+    // 捕获被系统收走(指针抬到窗口外、设备断连)时同样要收尾
+    globalThis.addEventListener('lostpointercapture', finish)
     // 窗口失焦时不会再有 pointerup:兜底收尾,别把全局的「禁选中 + 手型光标」留在页面上
     globalThis.addEventListener('blur', finish)
     session = { up: finish }
@@ -186,6 +221,7 @@ export function useFloatingWindow(options = {}) {
     event.preventDefault()
     track(el, {
       cursor: 'grabbing',
+      pointerId: event.pointerId,
       onMove: move => {
         geo.left = clamp(start.left + (move.clientX - originX), 0, host.w - geo.w)
         geo.top = clamp(start.top + (move.clientY - originY), 0, host.h - geo.h)
@@ -217,6 +253,7 @@ export function useFloatingWindow(options = {}) {
     resizing.value = true
     track(el, {
       cursor: RESIZE_CURSOR[dir] || 'nwse-resize',
+      pointerId: event.pointerId,
       onMove: move => {
         const dx = move.clientX - originX
         const dy = move.clientY - originY

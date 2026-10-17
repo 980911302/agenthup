@@ -758,6 +758,12 @@ defineExpose({ reload })
   height: 100%;
   border: none;
   background: #ffffff;
+
+  /* 助手浮卡拖动/缩放期间:iframe 是独立文档,会把指针事件全部吞掉(光标也会跳成应用自己的)。
+     指针已经通过 setPointerCapture 抓住了,这里再摘掉命中测试,让整段拖拽都留在本文档里。 */
+  html.is-ia-dragging & {
+    pointer-events: none;
+  }
 }
 
 

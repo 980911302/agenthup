@@ -711,21 +711,21 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   &.is-max { border-radius: 0; }
 
   /**
-   * 拖动/缩放期间只留下几何重排。
+   * 拖动/缩放期间的开销收敛。
    *
-   * <p>52px 的大模糊阴影每帧重绘一次,是「拉大卡」的另一个大头(几何本身已经绕开
-   * 响应式了,见 useFloatingWindow);这里换成一道便宜的投影,松手立刻恢复。
-   * 内容区不再参与命中测试,避免指针扫过消息时反复算 hover/选中。
+   * <p>实测(150 条消息、每帧强制布局)重排只有 ~1ms,所以真正的卡顿不在这里 ——
+   * 是 useFloatingWindow 里那个指针捕获(见该文件注释)。这里只做三件不改变观感的事:
+   * ① 关掉过渡;② 把 52px 的大模糊阴影换成一道紧凑投影(它在变尺寸的元素上无法缓存,
+   * 每帧都要重新模糊一大圈,属于纯浪费);③ 内容区不参与命中测试,免得指针扫过
+   * 消息时反复计算 hover/文本选择。
    */
   &.is-resizing,
   &.is-dragging {
     transition: none;
-    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
 
     .ia-card__body,
     .ia-card__foot { pointer-events: none; }
-
-    .ia-card__body { contain: layout paint; }
   }
 }
 
