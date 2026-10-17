@@ -737,7 +737,21 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   }
 }
 
-.ia-card__body { flex: 1; min-height: 0; overflow: hidden; }
+/* SDK 的 .chat-body 靠 flex:1 + min-height:0 收高,父级必须是 flex 列,
+   否则它被内容撑开、超出又被这里的 overflow:hidden 裁掉 → 永远滚不动 */
+.ia-card__body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+
+  :deep(.chat-body) {
+    flex: 1;
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+}
 
 .ia-card__foot {
   flex: none;
