@@ -22,7 +22,15 @@ const props = defineProps({
   app: { type: Object, default: null },
   /** 只给 id 的模式(分享页):没有应用实体时用它 */
   appId: { type: [Number, String], default: null },
-  sessionId: { type: String, default: '' }
+  sessionId: { type: String, default: '' },
+  /**
+   * 纯净模式:只留应用本身(没有顶栏、没有助手浮窗)。
+   *
+   * <p>给「在新窗口打开预览」用(`#/preview/{appId}`):那一页就是给人看/给客户看的应用,
+   * 顶栏那一排分享、发布、链接对它没有意义。iframe 数据上下文握手、错误态、刷新遮罩
+   * 仍然复用本组件 —— 另写一份必然走偏。
+   */
+  bare: { type: Boolean, default: false }
 })
 const emit = defineEmits(['close', 'opened'])
 
@@ -111,6 +119,21 @@ async function loadPreview() {
 /** 重新打开:换新票据并重载 iframe(代码改过后要先让智能体重跑 sh check.sh build) */
 function reload() {
   void loadPreview()
+}
+
+/**
+ * 在新窗口打开预览(对齐 baize 的「全屏预览」)。
+ *
+ * <p>不能直接把 iframe 那个地址 window.open 出去:应用要靠**宿主注入上下文**
+ * (hello → context,含 appToken/schema)才能读数据,独立窗口里没有宿主,应用会报
+ * 「没有拿到宿主上下文」。所以开的是本 SPA 的一个路由(`#/preview/{appId}`),
+ * 由那个页面自己调 openApp 换新票据、再当宿主。
+ */
+function openInWindow() {
+  const appId = effectiveAppId.value
+  if (!appId) return
+  const { origin, pathname } = globalThis.location
+  globalThis.open(`${origin}${pathname}#/preview/${appId}`, '_blank', 'noopener')
 }
 
 function onFrameLoad() {
@@ -376,8 +399,8 @@ defineExpose({ reload })
 </script>
 
 <template>
-  <aside v-if="visible && effectiveAppId" class="app-preview" aria-label="应用预览">
-    <header class="app-preview__header">
+  <aside v-if="visible && effectiveAppId" class="app-preview" :class="{ 'is-bare': bare }" aria-label="应用预览">
+    <header v-if="!bare" class="app-preview__header">
       <div class="app-preview__title">
         <span class="app-preview__dot" :class="{ 'is-busy': loading }"></span>
         <strong :title="appName">{{ appName }}</strong>
@@ -404,6 +427,13 @@ defineExpose({ reload })
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="9"/>
             <path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"/>
+          </svg>
+        </button>
+
+        <button type="button" class="icon-btn" title="在新窗口打开预览(独立页面,只有应用本身)" aria-label="在新窗口打开" @click="openInWindow">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 4h6v6M20 4l-9 9"/>
+            <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/>
           </svg>
         </button>
 
@@ -449,7 +479,7 @@ defineExpose({ reload })
         应用内助手:常驻在应用右下角(圆形气泡),展开成浮卡 —— 对齐 baize 的 AppAssistant,
         它是 iframe 的兄弟节点,不需要顶栏开关。没有助手时组件自己什么都不渲染。
       -->
-      <AppAssistantPanel :assistant="assistantContext" :app-name="appName" />
+      <AppAssistantPanel v-if="!bare" :assistant="assistantContext" :app-name="appName" />
     </div>
 
     <!-- 分享:v-if 而不是 v-show,配合 app-modal 过渡(项目统一的弹层动效) -->
@@ -635,6 +665,13 @@ defineExpose({ reload })
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated, #ffffff);
+}
+
+/* 纯净预览窗口:整页只有应用 */
+.app-preview.is-bare {
+  background: #ffffff;
+
+  .app-preview__body { background: #ffffff; }
 }
 
 .app-preview__header {
