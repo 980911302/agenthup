@@ -33,3 +33,20 @@ export const clientTools = createClientToolRegistry({
 })
 
 registerDesktopTools(clientTools)
+
+/**
+ * 应用内助手的渠道工具注册表 —— 与主聊天的 `clientTools` **刻意分开**。
+ *
+ * <p>为什么不能复用:渠道工具是「按会话声明、整表替换」的,助手若复用主聊天的注册表,
+ * 就会拿到 `openAppPreview` 这类**主界面**工具 —— 助手在应用里再让你开一个预览面板,
+ * 语义上是循环的,而且模型会真的去试。
+ *
+ * <p>页面桥工具(`readCurrentApp` / `operateCurrentApp` / `captureCurrentApp`)注册到这里:
+ * 它们只对「在应用里跑」的助手有意义。clientType 仍记 desktop —— 助手确实跑在桌面端。
+ */
+export const assistantClientTools = createClientToolRegistry({
+  rpc: client.rpc,
+  version: typeof __CLIENT_TOOLS_VERSION__ !== 'undefined' ? __CLIENT_TOOLS_VERSION__ : '0',
+  clientType: 'desktop',
+  onNotice: message => toast(message)
+})

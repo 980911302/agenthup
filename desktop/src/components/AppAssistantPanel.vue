@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ChatBody, MessageInput, toast } from '@agenthub-cloud/ui'
 import { useChatRun } from '../composables/useChatRun'
+import { assistantClientTools } from '../lib/chatClient'
 import { listSession } from '../api/session'
 import { genId } from '../utils/id'
 
@@ -25,7 +26,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['close'])
 
-const run = useChatRun({})
+const run = useChatRun({ clientTools: assistantClientTools })
 const sessionId = ref('')
 const bodyRef = ref(null)
 const ready = ref(false)
