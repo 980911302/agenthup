@@ -1,7 +1,8 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { openApp, getAppPublish, publishApp, unpublishApp } from '../api/app'
 import { toast, confirmDanger } from '@agenthub-cloud/ui'
+import AppAssistantPanel from './AppAssistantPanel.vue'
 
 /**
  * 会话/项目绑定应用的右侧预览面板。
@@ -24,6 +25,15 @@ const loading = ref(false)
 const errorText = ref('')
 const openResult = ref(null)
 
+/** 应用助手开关。切应用时重置,免得助手停顿在另一个应用的会话上。 */
+const assistantOpen = ref(false)
+
+/**
+ * 应用内助手上下文:由 openApp 的 assistant 段下发(agentId/projectId/sessionType)。
+ * null = 该应用没有助手(存量应用)或助手已停用 —— 此时入口按钮不出现。
+ */
+const assistantContext = computed(() => openResult.value?.assistant || null)
+
 function apiBase() {
   return import.meta.env.VITE_APP_BASE_API || ''
 }
@@ -35,6 +45,8 @@ async function loadPreview() {
   errorText.value = ''
   frameSrc.value = ''
   openResult.value = null
+  // 换应用就收起助手:否则会停在上一个应用的会话上
+  assistantOpen.value = false
   try {
     const res = await openApp(appId)
     openResult.value = res?.data || null
@@ -180,6 +192,15 @@ defineExpose({ reload })
         <span class="app-preview__badge">预览</span>
       </div>
       <div class="app-preview__actions">
+        <!-- 助手入口:只有该应用确实配了助手时才出现(存量应用没有,不占位) -->
+        <button
+          v-if="assistantContext"
+          type="button"
+          class="app-preview__btn"
+          :class="{ 'is-active': assistantOpen }"
+          title="应用助手:在这个应用里查数据、办业务"
+          @click="assistantOpen = !assistantOpen"
+        >助手</button>
         <button type="button" class="app-preview__btn" title="发布到公网域名" @click="openPublish">发布</button>
         <button type="button" class="app-preview__btn" title="重新加载预览(代码改过后需先重新构建)" @click="reload">刷新</button>
         <button type="button" class="app-preview__btn" title="收起预览" @click="emit('close')">收起</button>
@@ -198,6 +219,15 @@ defineExpose({ reload })
         @load="onFrameLoad"
       ></iframe>
       <div v-else class="app-preview__loading">正在准备预览…</div>
+
+      <!-- 助手浮窗:压在应用下方,不与 iframe 抢高度(应用要能一直看得见) -->
+      <div v-if="assistantOpen && assistantContext" class="app-preview__assistant">
+        <AppAssistantPanel
+          :assistant="assistantContext"
+          :visible="assistantOpen"
+          @close="assistantOpen = false"
+        />
+      </div>
     </div>
 
     <!-- 发布弹层:留在预览面板内(桌面端没有全局弹窗容器,操作与预览同屏更好对照) -->
@@ -339,6 +369,12 @@ defineExpose({ reload })
   }
 }
 
+/* 助手入口的选中态:与其它按钮同形,只换描边与文字色 */
+.app-preview__btn.is-active {
+  color: var(--accent, #165dff);
+  border-color: var(--accent, #165dff);
+}
+
 .app-preview__body {
   position: relative;
   flex: 1;
@@ -351,6 +387,24 @@ defineExpose({ reload })
   height: 100%;
   border: none;
   background: #ffffff;
+}
+
+/*
+  助手浮窗:压在 iframe 之上、贴底,高度取面板的 62%。
+  刻意不做成「切换标签」:使用者要一边看应用一边问助手,切走就看不到页面了。
+*/
+.app-preview__assistant {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 62%;
+  min-height: 220px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated, #ffffff);
+  box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.12);
 }
 
 .app-preview__loading,
