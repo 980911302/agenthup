@@ -1,10 +1,12 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { ChatBody, MessageInput, WorkspaceDrawer, toast } from '@agenthub-cloud/ui'
 import { useChatRun } from '../composables/useChatRun'
 import { useFloatingWindow } from '../composables/useFloatingWindow'
-import { assistantClientTools } from '../lib/chatClient'
+import AppAssistantHistory from './AppAssistantHistory.vue'
+import { assistantClientTools, client } from '../lib/chatClient'
 import { listSession } from '../api/session'
+import { uploadWorkspaceFile } from '../api/workspace'
 import { genId } from '../utils/id'
 
 /**
@@ -41,15 +43,31 @@ const open = ref(false)
  * ChatBody / MessageInput —— 这两个是重组件,每次 v-if 重建会有明显卡顿。
  */
 const everOpened = ref(false)
-/** 该运行项目下的历史会话 */
-const history = ref([])
-/** 历史搜索词:本地过滤(最多 30 条,不值得为它多打一次接口) */
-const historyQuery = ref('')
+/** 历史对话:整张卡片让给独立页面(见 AppAssistantHistory),不再是标题下的内嵌下拉 */
 const historyOpen = ref(false)
 /** 空间面板:助手自己的运行工作区,在卡片内展开 */
 const spaceOpen = ref(false)
 
+/**
+ * 输入框的「本轮」资源。
+ *
+ * <p>应用助手的智能体是固定的,但**技能/知识库是按本轮选的**(技能不落库、
+ * 知识库存 `ai_chat_session_kb`),所以这两个选择器对它有意义,不该跟着 compact 一起藏掉。
+ * 附件同理 —— 那个 `+` 一直是渲染着的,只是之前没人接 `upload` 事件,点了没反应。
+ */
+const inputRef = ref(null)
+/** 历史页实例:卡片重新打开时让它重拉一次 */
+const historyRef = ref(null)
+const skills = ref([])
+const skillIds = ref([])
+const kbs = ref([])
+const kbIds = ref([])
+const kbLoading = ref(false)
+
 const win = useFloatingWindow({ initialWidth: 360, initialHeight: 540 })
+
+// 几何由 useFloatingWindow 直接写 DOM(不走 :style),拖动/缩放期间不触发任何渲染
+watchEffect(() => win.applyTo(cardRef.value))
 
 /** 气泡位置(相对应用区);null = 默认贴右下角 */
 const fabRef = ref(null)
@@ -155,26 +173,82 @@ const emptyPrompts = [
   '帮我整理一份使用说明'
 ]
 
-/** 展开/收起历史;展开时重拉一次,免得列表过期 */
+/** 展开历史页(它自己拉数据;打开即重拉,免得列表过期) */
 function toggleHistory() {
   historyOpen.value = !historyOpen.value
-  if (historyOpen.value) void loadHistory()
-}
-
-/** 读该运行项目下的历史会话(最近 30 条) */
-async function loadHistory() {
-  const ctx = props.assistant
-  if (!ctx?.projectId) return
-  try {
-    const res = await listSession({ pageNum: 1, pageSize: 30, projectId: ctx.projectId })
-    history.value = (Array.isArray(res?.rows) ? res.rows : []).filter(row => row?.sessionId)
-  } catch (error) {
-    history.value = []
-  }
+  if (historyOpen.value) spaceOpen.value = false
 }
 
 /**
- * 解析会话:复用该运行项目下最近的会话;没有就开一个新的。
+ * 输入框资源:技能(当前用户私有的)与知识库。
+ *
+ * <p>和对话页走同一份来源(`client.resources.options` / `client.knowledgeBases.desktop`),
+ * 差别只是失败时静默降级成空列表 —— 助手不能因为资源列表拉不到就整个不能用。
+ */
+async function loadComposerOptions() {
+  kbLoading.value = true
+  const [skillRes, kbRes] = await Promise.allSettled([
+    client.resources.options(),
+    client.knowledgeBases.desktop({ status: '0' })
+  ])
+  skills.value = skillRes.status === 'fulfilled'
+    ? (skillRes.value?.data || []).filter(skill => String(skill?.visibility || '').toUpperCase() === 'PRIVATE')
+    : []
+  kbs.value = kbRes.status === 'fulfilled' ? (kbRes.value?.data || []) : []
+  kbLoading.value = false
+}
+
+/**
+ * 附件上传:包内的 `upload` 事件(点 `+`、拖文件、粘贴图片都会触发)。
+ * item 是包内维护的那一条 pending 记录,成功后把 path/名称/大小回填给它,
+ * 失败要 dropPending,否则那条「上传中」会永久卡在输入框里。
+ */
+function uploadAttachment(file, item) {
+  const ctx = props.assistant
+  if (!ctx?.agentId) return
+  uploadWorkspaceFile(sessionId.value, file, null, ctx?.projectId ?? null)
+    .then(res => {
+      const data = res?.data || {}
+      item.path = data.path
+      item.name = data.name || item.name
+      item.mime = data.mime || item.mime
+      item.size = data.size != null ? data.size : item.size
+      item.uploading = false
+    })
+    .catch(error => {
+      item.uploading = false
+      toast('「' + item.name + '」上传失败:' + (error?.msg || error?.message || '请重试'))
+      inputRef.value?.dropPending(item)
+    })
+}
+
+/** 空间面板与历史页互斥:两者都盖住卡片内容,同时开只会互相遮挡 */
+function toggleSpace() {
+  spaceOpen.value = !spaceOpen.value
+  if (spaceOpen.value) historyOpen.value = false
+}
+
+/** 输入框改了本轮技能/知识库 */
+function onSkillsChange(ids) {
+  skillIds.value = Array.isArray(ids) ? ids : []
+}
+
+function onKbsChange(ids) {
+  kbIds.value = Array.isArray(ids) ? ids : []
+}
+
+/** 包内「管理知识库」:浮窗里没有知识库管理页,指回桌面主界面的入口,别让它点了没反应 */
+function onManageKb() {
+  toast('知识库的增删改在左侧「知识库」里,这里只选本轮要检索的')
+}
+
+/** 历史页删掉一条:删的正是当前这条,就换一段新对话,别让面板空对着一个不存在的会话 */
+function onHistoryRemoved(id) {
+  if (id && id === sessionId.value) void newSession()
+}
+
+/**
+ * 会话:复用该运行项目下最近的会话;没有就开一个新的。
  *
  * <p>只按 projectId 过滤:后端 /ai/chat/run 目前没有接收 sessionType 的字段,
  * 按它过滤会永远查不到。运行项目是助手专用的,projectId 本身就是隔离边界。
@@ -204,16 +278,13 @@ async function resolveSession() {
     }
   }
   ready.value = true
-  void loadHistory()
 }
 
-/** 切到某条历史会话 */
+/** 切到某条历史会话(历史页点一条) */
 async function switchSession(id) {
-  if (!id || id === sessionId.value) {
-    historyOpen.value = false
-    return
-  }
+  if (!id) return
   historyOpen.value = false
+  if (id === sessionId.value) return
   run.detach()
   ready.value = false
   sessionId.value = id
@@ -235,40 +306,30 @@ async function newSession() {
   // 新会话还不存在,不能 watch(否则报「会话不存在」并卡死输入框);
   // 发送时后端会建会话,SDK 自己会订阅。
   ready.value = true
-  void loadHistory()
-}
-
-/** 按标题过滤历史(空词返回全部) */
-const filteredHistory = computed(() => {
-  const q = historyQuery.value.trim().toLowerCase()
-  if (!q) return history.value
-  return history.value.filter(row => historyLabel(row).toLowerCase().includes(q))
-})
-
-function historyLabel(row) {
-  return (row?.title || '').trim() || '未命名对话'
-}
-
-function historyTime(row) {
-  const raw = row?.updateTime || row?.createTime
-  if (!raw) return ''
-  const text = String(raw).replace('T', ' ')
-  return text.length >= 16 ? text.slice(0, 16) : text
 }
 
 async function send(data) {
   if (!canSend.value) return
   const text = typeof data === 'string' ? data : (data?.content || '')
   if (!text.trim()) return
-  await run.send(text, {
+  const attachments = Array.isArray(data?.attachments) ? data.attachments : []
+  // 输入框把本轮勾选的知识库一起带上来;没带就用面板里保存的那份
+  const pickedKbIds = Array.isArray(data?.kbIds) ? data.kbIds : kbIds.value
+  const payload = {
     sessionId: sessionId.value,
     agentId: props.assistant.agentId,
     projectId: props.assistant.projectId,
     message: text,
-    skillIds: [],
-    kbIds: []
-  })
+    skillIds: skillIds.value,
+    kbIds: pickedKbIds
+  }
+  if (attachments.length) payload.attachments = attachments
+  const result = await run.send(text, payload)
   bodyRef.value?.scrollToBottom?.(true)
+  if (!result) return
+  // @ 技能是「本轮」语义:发出去就清空,否则后面每轮都重复注入一遍技能正文
+  skillIds.value = []
+  kbIds.value = pickedKbIds
 }
 
 /** 双击头部最大化 / 还原 */
@@ -276,9 +337,35 @@ function onHeaderDoubleClick() {
   win.toggleMaximize()
 }
 
-/** Esc:先退空间,再收起浮窗 */
+/**
+ * 输入框的 placeholder 由包内按 compact 决定,非紧凑那句是给宽屏写的
+ * (「随便问点什么——输入 @ 唤出技能,输入 / 使用快捷指令」),在 360px 的卡片里会折两行。
+ * 只改这一个属性,包以后给 placeholder prop 时应换成 prop(类名/属性丢了最差退回长文案)。
+ */
+const SHORT_PLACEHOLDER = '问点什么…'
+
+async function patchPlaceholder() {
+  await nextTick()
+  const textarea = cardRef.value?.querySelector('.chat-input__textarea')
+  if (textarea && textarea.getAttribute('placeholder') !== SHORT_PLACEHOLDER) {
+    textarea.setAttribute('placeholder', SHORT_PLACEHOLDER)
+  }
+}
+
+watch(open, value => {
+  if (!value) return
+  void patchPlaceholder()
+  // 收起只是 v-show,历史页不会重新挂载:重新打开时补一次刷新,免得看到过期列表
+  if (historyOpen.value) historyRef.value?.reload?.()
+})
+
+/** Esc:先退出历史页,再退空间,最后收起浮窗 */
 function onKeydown(event) {
   if (event.key !== 'Escape' || !open.value) return
+  if (historyOpen.value) {
+    historyOpen.value = false
+    return
+  }
   if (spaceOpen.value) {
     spaceOpen.value = false
     return
@@ -286,7 +373,10 @@ function onKeydown(event) {
   open.value = false
 }
 
-onMounted(() => window.addEventListener('keydown', onKeydown))
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  void loadComposerOptions()
+})
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 // 换应用/换助手 → 收起、复位几何并重新解析(对齐 baize 的 scopeKey 语义)
@@ -297,6 +387,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   spaceOpen.value = false
   win.reset()
   if (agentId) {
+    void loadComposerOptions()
     void resolveSession()
   } else {
     run.detach()
@@ -314,8 +405,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         v-show="open"
         ref="cardRef"
         class="ia-card"
-        :class="{ 'is-max': win.maximized.value, 'is-dragging': win.dragging.value }"
-        :style="win.style.value"
+        :class="{ 'is-max': win.maximized.value, 'is-dragging': win.dragging.value, 'is-resizing': win.resizing.value }"
         role="dialog"
         aria-label="应用助手"
       >
@@ -351,7 +441,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
               <path d="M12 7v5l3 2"/>
             </svg>
           </button>
-          <button type="button" class="ia-icon" :class="{ 'is-on': spaceOpen }" title="空间:生成的文件都在这里" aria-label="空间" @click="spaceOpen = !spaceOpen">
+          <button type="button" class="ia-icon" :class="{ 'is-on': spaceOpen }" title="空间:生成的文件都在这里" aria-label="空间" @click="toggleSpace">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
             </svg>
@@ -376,32 +466,17 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
           </button>
         </header>
 
-        <!-- 历史对话 -->
-        <div v-if="historyOpen" class="ia-history">
-          <div v-if="history.length" class="ia-history__search">
-            <input
-              v-model="historyQuery"
-              class="ia-history__input"
-              type="search"
-              placeholder="搜索历史对话…"
-              spellcheck="false"
-            />
-          </div>
-          <div v-if="!filteredHistory.length" class="ia-history__empty">
-            {{ history.length ? '没有匹配的对话' : '还没有历史对话' }}
-          </div>
-          <button
-            v-for="row in filteredHistory"
-            :key="row.sessionId"
-            type="button"
-            class="ia-history__item"
-            :class="{ 'is-current': row.sessionId === sessionId }"
-            @click="switchSession(row.sessionId)"
-          >
-            <span class="ia-history__title">{{ historyLabel(row) }}</span>
-            <span class="ia-history__time">{{ historyTime(row) }}</span>
-          </button>
-        </div>
+        <!-- 历史对话:独立页面,盖住卡片内容(缩放手柄 z-index 更高,仍可拉) -->
+        <AppAssistantHistory
+          v-if="historyOpen"
+          ref="historyRef"
+          :project-id="spaceProjectId"
+          :current-session-id="sessionId"
+          @back="historyOpen = false"
+          @select="switchSession"
+          @new-session="newSession"
+          @removed="onHistoryRemoved"
+        />
 
         <div class="ia-card__body">
           <ChatBody
@@ -443,18 +518,23 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 
         <footer class="ia-card__foot">
           <MessageInput
-            compact
+            ref="inputRef"
             :streaming="streaming"
             :can-send="canSend"
             :show-meter="false"
             :session-id="sessionId"
             :models="[]"
-            :skills="[]"
-            :kbs="[]"
-            :skill-ids="[]"
-            :kb-ids="[]"
+            :skills="skills"
+            :skill-ids="skillIds"
+            :kbs="kbs"
+            :kb-loading="kbLoading"
+            :initial-kb-ids="kbIds"
             @send="send"
             @stop="run.abort"
+            @upload="uploadAttachment"
+            @change-skills="onSkillsChange"
+            @change-kbs="onKbsChange"
+            @manage-kb="onManageKb"
           />
         </footer>
 
@@ -622,7 +702,31 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   /* 拖动/缩放时不做 transition,否则跟手性很差 */
   transition: box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
 
+  /* 让下面输入框的弹出菜单能以「卡片高度」为单位算最大高度(见 .ia-card__foot)。
+     包内菜单是向上弹且最多 330px,在 340px 高的卡片里会被圆角裁掉顶部;
+     容器查询单位 cqh 是唯一能拿到卡片高度又不加 JS 的办法。
+     size 包含不影响这里:.ia-card 本来就有确定宽高,内容从不参与定尺寸。 */
+  container-type: size;
+
   &.is-max { border-radius: 0; }
+
+  /**
+   * 拖动/缩放期间只留下几何重排。
+   *
+   * <p>52px 的大模糊阴影每帧重绘一次,是「拉大卡」的另一个大头(几何本身已经绕开
+   * 响应式了,见 useFloatingWindow);这里换成一道便宜的投影,松手立刻恢复。
+   * 内容区不再参与命中测试,避免指针扫过消息时反复算 hover/选中。
+   */
+  &.is-resizing,
+  &.is-dragging {
+    transition: none;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+
+    .ia-card__body,
+    .ia-card__foot { pointer-events: none; }
+
+    .ia-card__body { contain: layout paint; }
+  }
 }
 
 .ia-card__head {
@@ -761,6 +865,26 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
      compact 只能关掉技能/知识库,模型胶囊没有开关 —— 这里按包内类名隐藏;
      包以后若提供显式 prop,应换成 prop(类名变更时最差退回显示,不影响功能)。 */
   :deep(.agent-pick) { display: none; }
+
+  /* 卡片只有 300–360px:技能/知识库的按钮文案会让工具栏溢出,收成纯图标,
+     标题(title)仍带说明,hover 就能看到是什么 */
+  :deep(.tool-btn__text),
+  :deep(.tool-btn__chev) { display: none; }
+
+  /* 包内的菜单是按「宽屏 absolute + 300px 固定宽」写的,在卡片里会被圆角裁掉。
+     把 .tool-btn 的定位摘掉,让菜单相对整行(bar)定位,宽度跟着卡片走。 */
+  :deep(.chat-input__bar) { position: relative; }
+  :deep(.tool-btn) { position: static; }
+
+  :deep(.skill-pick__menu),
+  :deep(.kb-pick__menu) {
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    /* 58cqh = 卡片高度的 58%:340px 的最小卡片也装得下,松手后不裁顶 */
+    max-height: min(320px, 58cqh);
+  }
 }
 
 /* 空间:铺满卡片(在 info 层之下,不盖住头部按钮) */
@@ -863,78 +987,6 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   }
 }
 
-/* ---------- 历史对话 ---------- */
-.ia-history {
-  flex: none;
-  max-height: 38%;
-  overflow-y: auto;
-  border-bottom: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
-  background: var(--ai-card-off, #f7faff);
-}
-
-.ia-history__search {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--ai-border-1, rgba(30, 64, 175, 0.06));
-}
-
-.ia-history__input {
-  width: 100%;
-  padding: 5px 9px;
-  border: 1px solid var(--ai-border-3, rgba(30, 64, 175, 0.16));
-  border-radius: var(--radius-sm, 8px);
-  background: var(--ai-input-bg, #ffffff);
-  font-size: 12px;
-  color: var(--ai-text, #0f172a);
-  outline: none;
-  transition:
-    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
-
-  &::placeholder { color: var(--ai-text3, #94a3b8); }
-
-  &:focus {
-    border-color: var(--accent, #2563eb);
-    box-shadow: 0 0 0 3px var(--accent-weak, rgba(37, 99, 235, 0.1));
-  }
-}
-
-.ia-history__empty {
-  padding: 12px;
-  font-size: 12px;
-  text-align: center;
-  color: var(--ai-text3, #94a3b8);
-}
-
-.ia-history__item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 7px 12px;
-  border: none;
-  border-bottom: 1px solid var(--ai-border-1, rgba(30, 64, 175, 0.06));
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-  transition: background-color var(--duration-fast, 140ms) var(--ease-out, ease-out);
-
-  &:hover { background: var(--ai-hover, rgba(37, 99, 235, 0.06)); }
-  &.is-current { background: var(--accent-weak, rgba(37, 99, 235, 0.1)); }
-}
-
-.ia-history__title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--ai-text, #0f172a);
-}
-
-.ia-history__time { flex: none; font-size: 11px; color: var(--ai-text3, #94a3b8); }
-
 /* ---------- 缩放把手 ---------- */
 /* 缩放热区:四边 6px 细条 + 四角 16px;只有指针落在上面才接管 */
 .ia-rz {
@@ -992,5 +1044,18 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 .ia-pop-leave-to {
   opacity: 0;
   transform: translateY(6px);
+}
+</style>
+
+<!--
+  拖动/缩放期间的光标与选择锁定。
+  必须是全局规则:指针在拖的过程中会离开卡片(甚至压在 iframe 上),只给卡片内的
+  子元素写 cursor 会在边缘抖动;<html> 上的类由 useFloatingWindow 维护,松手即摘。
+-->
+<style lang="scss">
+html.is-ia-dragging,
+html.is-ia-dragging * {
+  cursor: var(--ia-drag-cursor, grabbing) !important;
+  user-select: none !important;
 }
 </style>
