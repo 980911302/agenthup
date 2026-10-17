@@ -17,6 +17,7 @@
 | `app/src/pages/` | 你 | 页面组件,一个页面一个文件 |
 | `app/src/components/` | 你 | 可复用组件 |
 | `app/src/data.ts` | 你 | **数据访问层**:应用与平台数据能力的唯一对接点(见 §6) |
+| `app/src/app-methods.ts` | 你 | **业务方法声明**:页面按钮与应用助手共用的执行入口(见 §6 末) |
 | `app/src/styles.css` | 你 | 全局样式与设计 token |
 | `app/vite.config.ts`、`tsconfig.json`、`package.json` | 你 | 工程配置;能不动就不动,确需调整先说明原因 |
 | `app/version.json` | 你 | 应用自身版本,每轮交付前更新(见 §5) |
@@ -91,6 +92,50 @@ React + TypeScript + Vite + pnpm(版本以 package.json 为准,Node ≥ 20.19)�
 
   过滤:等值直接给值(`{ status: 'open' }`);比较/集合用操作符对象(`{ gte: 10 }`、`{ in: [1, 2] }`、`{ like: '%x%' }`)。错误统一是 `AgenthubDataError`,带 PostgREST 错误码。
 - 上面这些建表工具需要在智能体上勾选后才会挂载(平台管理员在「智能体管理」里配置),挂载后直接按本约定使用。
+
+### 业务方法:`src/app-methods.ts`(应用助手靠它干活)
+
+应用助手**不能直接查数据库**,也点不出「按单号生成单据、批量改状态、跨表统计」这类操作。
+这些能力要你在 `src/app-methods.ts` 里声明成**业务方法** —— 助手通过 `getAppMethods` 拿到清单、
+`callAppMethod` 调用,**执行的就是页面自己在用的那个 handler**。
+
+模板已默认声明两个,直接可用:`getAppInfo`(应用名 / 版本 / 数据空间)、`listRecords`(分页读表,
+用当前使用者权限)。业务需要更多就自己加,格式:
+
+```ts
+export const appMethods = {
+  // 方法名(小写驼峰),助手看到的就是它
+  approveByNo: {
+    // 给模型看的一句话:做什么、读还是写、有什么影响。写清楚它才不会滥用
+    description: '按单据号审批通过一条申请,会把状态改为 approved 并记录审批人与时间',
+    inputSchema: {
+      type: 'object',
+      properties: { no: { type: 'string', description: '单据号' } },
+      required: ['no'],
+      additionalProperties: false,
+    },
+    handler: async (args: { no: string }) => {
+      const rows = await table('leaves').list({ where: { no: args.no }, limit: 1 })
+      if (!rows.length) throw new Error(`没找到单据号 ${args.no}`)
+      // ...业务校验与写入
+      return { no: args.no, ok: true }
+    },
+  },
+}
+```
+
+硬约定:
+
+- **页面按钮必须调同一个 handler**(如 `appMethods.approveByNo.handler({ no })`),不要页面一套、
+  助手一套 —— 校验、错误文案、权限判断只有一份,两边行为才不会分叉。
+- **数据访问仍然只走 `src/data.ts` 的 `table(...)`**:方法里不要另拼 fetch、不要直连数据库。
+  权限由使用者自己的应用令牌与平台行级策略决定,不要自己造一套。
+- **只声明这个应用真有的能力**。塞用不上的方法会让助手挑错;没声明的方法它就当作不存在。
+- `description` 是写给模型看的,不是给人看的注释:动词 + 对象 + 影响(读 / 写 / 不可逆)。
+- 写操作(改状态、删数据)在**页面侧**要二次确认;助手侧会在动手前向使用者复述并征得同意。
+- 加完方法**不用改别处**,`registerAppMethods()` 已在 `main.tsx` 里调过,重新构建即生效。
+- 方法清单带版本号:应用重新加载或重新注册后,助手手里的旧清单会失效并被迫重读,
+  所以不要指望「跨刷新沿用旧参数」。
 
 ## 7. 页面质量要求
 

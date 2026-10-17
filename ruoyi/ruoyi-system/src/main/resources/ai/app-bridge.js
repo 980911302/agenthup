@@ -23,6 +23,14 @@
   if (window.__agenthubAppBridge) return
   window.__agenthubAppBridge = true
 
+  /*
+   * 应用侧入口:页面把自己的业务方法声明进来(见模板 src/app-methods.ts)。
+   * 本脚本是内联经典脚本,先于应用的 module 脚本执行,所以应用一加载就能注册到。
+   * 页面按钮与助手调用的是同一个 handler —— 校验、权限、错误提示只有一份。
+   */
+  window.agenthubApp = window.agenthubApp || {}
+  window.agenthubApp.registerMethods = registerMethods
+
   /** 写入类操作的关键词。命中即视为会改动数据,必须该步带 confirmed:true 才执行。 */
   var WRITE_WORDS = ['保存', '提交', '删除', '确定', '确认', '审核', '发布', '上架', '下架',
     '提交订单', '支付', '结算', '撤销', '作废', '重置', '导入', '上传',
@@ -388,6 +396,82 @@
     })
   }
 
+  /* ==========================================================================
+     应用业务方法 —— 页面声明的「本地 JS 接口」。
+     用途是补页面工具的短板:点按钮点不出来的业务(按单号生成单据、批量处理、
+     跨表统计),由应用在 app-methods.ts 里声明成方法,助手通过
+     getAppMethods 拿清单、callAppMethod 调用。
+
+     两个关键设计:
+       - **revision**:清单带版本,页面切换/重新注册都会换版本。模型手里的旧
+         revision 一律拒绝,逼它重新读 —— 和元素 ref 加页面前缀是同一个思路。
+       - **handler 就是页面自己在用的那个函数**:权限走使用者自己的应用令牌,
+         行级策略照旧生效,助手拿不到越权数据,也不需要给每个方法单独做后端工具。
+     ========================================================================== */
+  var methodDefs = Object.create(null)
+  var methodsRevision = ''
+
+  /** 应用调它来注册方法;不合格的定义(没有 handler)直接忽略,免得坏一个全废。 */
+  function registerMethods(defs) {
+    if (!defs || typeof defs !== 'object') return
+    var next = Object.create(null)
+    var count = 0
+    for (var name in defs) {
+      if (!Object.prototype.hasOwnProperty.call(defs, name)) continue
+      var d = defs[name]
+      if (!d || typeof d.handler !== 'function') continue
+      next[name] = {
+        description: typeof d.description === 'string' ? d.description : '',
+        inputSchema: d.inputSchema && typeof d.inputSchema === 'object'
+          ? d.inputSchema
+          : { type: 'object', properties: {} },
+        handler: d.handler
+      }
+      count += 1
+    }
+    methodDefs = next
+    // 每次注册都换版本:应用热更新后旧 revision 必须失效
+    methodsRevision = count > 0 ? 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) : ''
+  }
+
+  function getAppMethods() {
+    if (!methodsRevision) {
+      throw new Error('当前应用页面没有声明业务方法:应用需在 src/app-methods.ts 里调 registerAppMethods()'
+        + '(存量应用没有这段代码,只能改用 readCurrentApp 读页面)')
+    }
+    var out = []
+    for (var name in methodDefs) {
+      out.push({
+        name: name,
+        description: methodDefs[name].description,
+        inputSchema: methodDefs[name].inputSchema
+      })
+    }
+    return { revision: methodsRevision, methods: out }
+  }
+
+  function callAppMethod(args) {
+    args = args || {}
+    if (!methodsRevision) {
+      throw new Error('当前应用页面没有声明业务方法,无法调用;可改用 readCurrentApp 读页面')
+    }
+    if (args.revision !== methodsRevision) {
+      throw new Error('方法清单已变化(revision 不匹配),请重新调用 getAppMethods 再试')
+    }
+    if (!args.name) throw new Error('name 不能为空')
+    var def = methodDefs[args.name]
+    if (!def) {
+      var names = []
+      for (var n in methodDefs) names.push(n)
+      throw new Error('没有名为「' + args.name + '」的方法,可用:' + names.join(' / '))
+    }
+    var payload = args.args && typeof args.args === 'object' ? args.args : {}
+    // handler 可能是同步也可能返回 Promise;抛错原样上抛,让模型看到真正的失败原因
+    return Promise.resolve(def.handler(payload, { signal: null })).then(function (result) {
+      return { method: args.name, result: result === undefined ? null : result }
+    })
+  }
+
   function operateApp(args) {
     args = args || {}
     var actions = Array.isArray(args.actions) ? args.actions : []
@@ -426,6 +510,8 @@
       if (data.name === 'readCurrentApp') reply(true, readApp(data.args))
       else if (data.name === 'operateCurrentApp') reply(true, operateApp(data.args))
       else if (data.name === 'captureCurrentApp') settle(captureApp(data.args))
+      else if (data.name === 'getAppMethods') reply(true, getAppMethods())
+      else if (data.name === 'callAppMethod') settle(callAppMethod(data.args))
       else reply(false, '页面桥不认识这个工具:' + data.name)
     } catch (e) {
       reply(false, (e && e.message) || String(e))

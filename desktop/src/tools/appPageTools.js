@@ -120,4 +120,28 @@ export function registerAppPageTools(clientTools) {
       workspacePath: item.path
     }
   })
+
+  clientTools.defineClientTool({
+    name: 'getAppMethods',
+    description: '获取当前应用页面的方法名称、用途和参数结构。调用业务方法前必须先读取;'
+      + '页面刷新或清单变化后重新读取。应用没有声明方法时会明确报错(存量应用没有)。',
+    parameters: { type: 'object', properties: {}, additionalProperties: false }
+  }, async (args) => callAppPage('getAppMethods', args || {}))
+
+  clientTools.defineClientTool({
+    name: 'callAppMethod',
+    description: '调用当前应用页面清单中声明的方法,参数必须符合其 inputSchema。'
+      + '使用当前登录用户的应用身份;页面切换或清单版本改变时失败,须重新获取方法。'
+      + '会改动数据的业务方法(审批、删除、批量改状态等)要先向使用者复述影响并得到同意再调用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 128, description: '方法名,取自 getAppMethods 的清单' },
+        args: { type: 'object', description: '方法入参,必须符合该方法的 inputSchema' },
+        revision: { type: 'string', minLength: 1, maxLength: 128, description: 'getAppMethods 返回的清单版本' }
+      },
+      required: ['name', 'args', 'revision'],
+      additionalProperties: false
+    }
+  }, async (args) => callAppPage('callAppMethod', args || {}))
 }

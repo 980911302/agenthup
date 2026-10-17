@@ -89,7 +89,13 @@ let callSeq = 0
  * 页面工具各自的等待上限,对齐 baize 工具库的 timeoutMs(read 30s / operate 90s)。
  * 一次填十来个字段再提交是正常操作,统一压到 15s 会把多步操作误判成失败。
  */
-const PAGE_TOOL_TIMEOUT_MS = { readCurrentApp: 30000, operateCurrentApp: 90000 }
+const PAGE_TOOL_TIMEOUT_MS = {
+  readCurrentApp: 30000,
+  operateCurrentApp: 90000,
+  captureCurrentApp: 60000,
+  getAppMethods: 15000,
+  callAppMethod: 60000
+}
 
 function callFrame(name, args) {
   const frame = frameRef.value
