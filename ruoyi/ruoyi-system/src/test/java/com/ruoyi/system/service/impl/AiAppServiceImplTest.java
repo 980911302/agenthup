@@ -239,7 +239,7 @@ class AiAppServiceImplTest
         bound.setOwnerUserId(USER_ID);
         bound.setAppName("考勤系统");
         when(appMapper.selectAiAppById(5L)).thenReturn(bound);
-        when(appDataService.mintToken(5L, USER_ID, null)).thenReturn(new AppDataToken("jwt-token", 1790000000L));
+        when(appDataService.mintToken(5L, USER_ID, "preview")).thenReturn(new AppDataToken("jwt-token", 1790000000L));
         when(aiAppPreviewService.issueTicket(5L, USER_ID)).thenReturn("0123456789abcdef0123456789abcdef");
 
         AiAppOpenResult result = service.openApp(5L, USER_ID);
@@ -261,7 +261,7 @@ class AiAppServiceImplTest
         bound.setAppName("考勤系统");
         bound.setRuntimeAgentId(77L);
         when(appMapper.selectAiAppById(5L)).thenReturn(bound);
-        when(appDataService.mintToken(5L, USER_ID, null)).thenReturn(new AppDataToken("jwt-token", 1790000000L));
+        when(appDataService.mintToken(5L, USER_ID, "preview")).thenReturn(new AppDataToken("jwt-token", 1790000000L));
         when(aiAppPreviewService.issueTicket(5L, USER_ID)).thenReturn("0123456789abcdef0123456789abcdef");
         when(aiAppAssistantService.prepare(eq(bound), eq(USER_ID), any(), eq(true)))
                 .thenReturn(new AiAppAssistantService.AssistantContext(
@@ -283,7 +283,7 @@ class AiAppServiceImplTest
         bound.setOwnerUserId(USER_ID);
         bound.setRuntimeAgentId(77L);
         when(appMapper.selectAiAppById(5L)).thenReturn(bound);
-        when(appDataService.mintToken(5L, USER_ID, null)).thenReturn(new AppDataToken("jwt-token", 1790000000L));
+        when(appDataService.mintToken(5L, USER_ID, "preview")).thenReturn(new AppDataToken("jwt-token", 1790000000L));
         when(aiAppPreviewService.issueTicket(5L, USER_ID)).thenReturn("0123456789abcdef0123456789abcdef");
         when(aiAppAssistantService.prepare(any(), anyLong(), any(), anyBoolean()))
                 .thenThrow(new ServiceException("应用助手关联异常: appId=5"));
@@ -294,16 +294,33 @@ class AiAppServiceImplTest
         assertEquals("jwt-token", result.appToken());
     }
 
+    /**
+     * 非归属人也能打开(同平台已登录即可,靠分享链接传播)。
+     *
+     * <p>关键点:令牌必须按**调用者**签发(这里 userId=4),用途是 release 而不是
+     * preview,owner 标记为 false —— 界面据此隐藏发布等搭建侧动作。
+     */
     @Test
-    void rejectsOpenForNonOwner()
+    void nonOwnerCanOpenWithReleaseTokenAndOwnAssistant()
     {
+        long other = 4L;
         AiApp bound = app(5L);
         bound.setOwnerUserId(USER_ID);
+        bound.setRuntimeAgentId(77L);
         when(appMapper.selectAiAppById(5L)).thenReturn(bound);
+        when(appDataService.mintToken(5L, other, "release"))
+                .thenReturn(new AppDataToken("other-token", 1790000000L));
+        when(aiAppPreviewService.issueTicket(5L, other)).thenReturn("0123456789abcdef0123456789abcdef");
+        when(aiAppAssistantService.prepare(eq(bound), eq(other), any(), eq(true)))
+                .thenReturn(new AiAppAssistantService.AssistantContext(
+                        5L, 77L, "应用助手", "d", null, 901L, "app_runtime_preview"));
 
-        assertThrows(ServiceException.class, () -> service.openApp(5L, 4L));
-        verify(appDataService, never()).mintToken(anyLong(), anyLong(), any());
-        verify(aiAppPreviewService, never()).issueTicket(anyLong(), anyLong());
+        AiAppOpenResult result = service.openApp(5L, other);
+
+        assertEquals("other-token", result.appToken(), "令牌必须按调用者签发");
+        assertFalse(result.owner(), "非归属人不能被标成归属人");
+        assertNotNull(result.assistant());
+        assertEquals(901L, result.assistant().projectId(), "助手运行项目按调用者解析");
     }
 
     @Test

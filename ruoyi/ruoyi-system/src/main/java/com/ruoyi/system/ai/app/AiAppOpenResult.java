@@ -13,6 +13,8 @@ package com.ruoyi.system.ai.app;
  * @param profile    schema 名({@code app_{appId}})
  * @param expiresAt  数据令牌过期时间(epoch 秒)
  * @param entryPath  预览入口路径(相对前端 API 前缀,如 {@code /ai/app/preview/{ticket}/index.html})
+ * @param owner      调用者是否应用归属人。非归属人也能打开(同平台已登录即可),
+ *                   但搭建侧动作(发布/撤销)只在归属人界面出现 —— 服务端另有归属校验
  * @param assistant  应用内助手上下文;null = 该应用没有助手或助手已停用,宿主不挂浮窗
  */
 public record AiAppOpenResult(
@@ -23,6 +25,7 @@ public record AiAppOpenResult(
         String profile,
         long expiresAt,
         String entryPath,
+        boolean owner,
         Assistant assistant)
 {
     /**

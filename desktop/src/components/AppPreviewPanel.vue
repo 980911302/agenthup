@@ -6,7 +6,12 @@ import AppAssistantPanel from './AppAssistantPanel.vue'
 import { bindAppPageCaller, unbindAppPageCaller } from '../lib/appPageBridge'
 
 /**
- * 会话/项目绑定应用的右侧预览面板。
+ * 会话/项目绑定应用的预览面板。
+ *
+ * 两种用法:
+ *   1. 会话里预览(`:app` 传应用实体,含 appId/appName)—— ChatView 用;
+ *   2. **分享链接**（`:app-id` 只给 id）—— SharedAppView 用;应用名等 openApp 回来再填。
+ * 两者共用同一份实现,免得 iframe 握手、页面桥、助手各写一套。
  *
  * 宿主职责:向 iframe 里的应用注入数据上下文 —— 应用发 `agenthub-app:hello`,
  * 本面板校验消息来源是当前 iframe 后回发 `agenthub-app:context`(令牌/apiBase/schema)。
@@ -15,6 +20,8 @@ import { bindAppPageCaller, unbindAppPageCaller } from '../lib/appPageBridge'
 const props = defineProps({
   visible: { type: Boolean, default: false },
   app: { type: Object, default: null },
+  /** 只给 id 的模式(分享页):没有应用实体时用它 */
+  appId: { type: [Number, String], default: null },
   sessionId: { type: String, default: '' }
 })
 const emit = defineEmits(['close', 'opened'])
@@ -25,6 +32,23 @@ const frameKey = ref(0)
 const loading = ref(false)
 const errorText = ref('')
 const openResult = ref(null)
+
+/** 实际要打开的应用 id:优先应用实体,其次外部传入的 appId */
+const effectiveAppId = computed(() => {
+  const fromEntity = props.app?.appId
+  if (fromEntity != null) return fromEntity
+  const raw = props.appId
+  if (raw == null || raw === '') return null
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : null
+})
+
+/** 应用名:实体 → openApp 返回 → 兜底「应用 #id」 */
+const appName = computed(() =>
+  props.app?.appName || openResult.value?.appName || (effectiveAppId.value ? '应用 #' + effectiveAppId.value : '应用'))
+
+/** 调用者是否归属人。非归属人也能打开,但搭建侧动作(发布/撤销)不给他出现。 */
+const isOwner = computed(() => openResult.value?.owner !== false)
 
 /** 应用助手开关。切应用时重置,免得助手停顿在另一个应用的会话上。 */
 const assistantOpen = ref(false)
@@ -40,7 +64,7 @@ function apiBase() {
 }
 
 async function loadPreview() {
-  const appId = props.app?.appId
+  const appId = effectiveAppId.value
   if (!props.visible || !appId) return
   loading.value = true
   errorText.value = ''
@@ -162,7 +186,7 @@ function onMessage(event) {
   }, '*')
 }
 
-watch(() => [props.visible, props.app?.appId], ([visible]) => {
+watch(() => [props.visible, effectiveAppId.value], ([visible, appId]) => {
   if (visible) void loadPreview()
 }, { immediate: true })
 
@@ -178,7 +202,7 @@ const publishSuffix = ref('')
 const publishDomain = ref('')
 
 function openPublish() {
-  const appId = props.app?.appId
+  const appId = effectiveAppId.value
   if (!appId) return
   publishOpen.value = true
   publishLoading.value = true
@@ -193,6 +217,36 @@ function openPublish() {
   }).catch(() => {}).finally(() => { publishLoading.value = false })
 }
 
+/**
+ * 复制分享链接。
+ *
+ * <p>链接只带 appId —— 同平台**任何已登录用户**打开都能用这个应用,并且
+ * 各自拥有自己的助手(运行项目按 (app, user) 唯一,历史/工作区互不可见)。
+ * 没登录会被路由拦到登录页,登录后自动回到这个应用。
+ */
+async function shareApp() {
+  const appId = effectiveAppId.value
+  if (!appId) return
+  const { origin } = globalThis.location
+  const link = origin + globalThis.location.pathname + '#/app/' + appId
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(link)
+    } else {
+      // 非安全上下文(局域网 http)没有 clipboard API,退化成选中提示
+      const el = document.createElement('textarea')
+      el.value = link
+      document.body.appendChild(el)
+      el.select()
+      document.execCommand('copy')
+      document.body.removeChild(el)
+    }
+    toast('分享链接已复制:' + link)
+  } catch (error) {
+    toast('复制失败,请手动复制:' + link)
+  }
+}
+
 function closePublish() {
   publishOpen.value = false
   publishRecord.value = null
@@ -200,7 +254,7 @@ function closePublish() {
 }
 
 async function doPublish() {
-  const appId = props.app?.appId
+  const appId = effectiveAppId.value
   const domain = (publishDomain.value || '').trim()
   if (!appId) return
   if (!domain) {
@@ -223,7 +277,7 @@ async function doPublish() {
 }
 
 async function doUnpublish() {
-  const appId = props.app?.appId
+  const appId = effectiveAppId.value
   if (!appId) return
   const ok = await confirmDanger('下线发布', '下线后该域名立即不可访问,且域名会释放给其他应用使用。确定下线?',
     { okLabel: '下线', cancelLabel: '取消' })
@@ -259,11 +313,11 @@ defineExpose({ reload })
 </script>
 
 <template>
-  <aside v-if="visible && app" class="app-preview" aria-label="应用预览">
+  <aside v-if="visible && effectiveAppId" class="app-preview" aria-label="应用预览">
     <header class="app-preview__header">
       <div class="app-preview__title">
         <span class="app-preview__dot"></span>
-        <strong :title="app.appName">{{ app.appName || ('应用 #' + app.appId) }}</strong>
+        <strong :title="appName">{{ appName }}</strong>
         <span class="app-preview__badge">预览</span>
       </div>
       <div class="app-preview__actions">
@@ -276,7 +330,8 @@ defineExpose({ reload })
           title="应用助手:在这个应用里查数据、办业务"
           @click="assistantOpen = !assistantOpen"
         >助手</button>
-        <button type="button" class="app-preview__btn" title="发布到公网域名" @click="openPublish">发布</button>
+        <button type="button" class="app-preview__btn" title="复制分享链接:同平台已登录的人打开即可使用,并各自拥有自己的助手" @click="shareApp">分享</button>
+        <button v-if="isOwner" type="button" class="app-preview__btn" title="发布到公网域名" @click="openPublish">发布</button>
         <button type="button" class="app-preview__btn" title="重新加载预览(代码改过后需先重新构建)" @click="reload">刷新</button>
         <button type="button" class="app-preview__btn" title="收起预览" @click="emit('close')">收起</button>
       </div>

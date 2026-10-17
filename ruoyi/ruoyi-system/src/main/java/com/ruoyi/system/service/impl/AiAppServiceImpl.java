@@ -204,16 +204,21 @@ public class AiAppServiceImpl implements IAiAppService
     public AiAppOpenResult openApp(Long appId, Long userId)
     {
         AiApp app = appId == null ? null : aiAppMapper.selectAiAppById(appId);
-        if (app == null || userId == null || !userId.equals(app.getOwnerUserId()))
+        if (app == null || userId == null)
         {
-            // 与应用其余对外接口同口径:不区分「不存在」与「不属于你」
             throw new ServiceException("应用不存在或无权访问");
         }
-        AppDataToken token = appDataService.mintToken(app.getAppId(), userId, null);
+        // **同平台已登录用户都能打开**(按 appId,靠分享链接传播)。
+        // 依据:应用是「一个应用一份代码/一份构建产物」,数据面按调用者签发令牌
+        // (mintToken 的 sub 就是当前用户),所以「用它身份」这件事天然成立;
+        // 归属人与非归属人的差别只在于**能不能做搭建侧动作**(发布等),由 owner 标记下发。
+        boolean owner = userId.equals(app.getOwnerUserId());
+        // 令牌用途:归属人看的是搭建中的预览(preview),别人用的是正式数据(release)。
+        // mode 当前只写进 JWT claims、服务端不据此收窄权限,留着是为了以后接行级策略。
+        String tokenMode = owner ? "preview" : "release";
+        AppDataToken token = appDataService.mintToken(app.getAppId(), userId, tokenMode);
         String ticket = aiAppPreviewService.issueTicket(app.getAppId(), userId);
-        // 应用内助手:预览态(preview=true → sessionType=app_runtime_preview)。
-        // 目前 openApp 只有应用归属人能调,所以助手只对归属人出现 —— 与
-        // 「拿不到令牌就没有助手」的口径一致:发布到公网域名的匿名访客不会走到这里。
+        // 应用内助手:每人一个运行项目/会话,所以助手按**调用者**解析,不是按归属人。
         AiAppOpenResult.Assistant assistant = null;
         try
         {
@@ -228,12 +233,13 @@ public class AiAppServiceImpl implements IAiAppService
         catch (RuntimeException e)
         {
             // 助手是增强能力:关联异常不该让「打开应用」整体失败
-            log.warn("解析应用助手失败,本次不挂助手: appId={} cause={}", app.getAppId(), e.getMessage());
+            log.warn("解析应用助手失败,本次不挂助手: appId={} userId={} cause={}",
+                    app.getAppId(), userId, e.getMessage());
         }
         return new AiAppOpenResult(app.getAppId(), app.getAppName(), token.token(),
                 appDataProperties.getPublicUrl(), AppDataService.schemaName(app.getAppId()),
                 token.expiresAtEpochSeconds(), "/ai/app/preview/" + ticket + "/index.html",
-                assistant);
+                owner, assistant);
     }
 
     /** 当前登录用户名;非 Web 上下文(如单测)退化成应用的创建者。 */
