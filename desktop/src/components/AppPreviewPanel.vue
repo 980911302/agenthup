@@ -63,6 +63,23 @@ function apiBase() {
   return import.meta.env.VITE_APP_BASE_API || ''
 }
 
+/**
+ * 读发布状态。面板一打开就取一次 —— 分享面板的「已发布到公网」与头部按钮的高亮
+ * 都依赖它,只在打开发布弹层时才加载会让这两处永远是空的。
+ * 非归属人或未开启发布时会失败,静默即可(不是错误)。
+ */
+async function loadPublishState() {
+  const appId = effectiveAppId.value
+  if (!appId) return
+  try {
+    const res = await getAppPublish(appId)
+    publishRecord.value = res?.data || null
+    if (res?.publishSuffix) publishSuffix.value = res.publishSuffix
+  } catch (error) {
+    publishRecord.value = null
+  }
+}
+
 async function loadPreview() {
   const appId = effectiveAppId.value
   if (!props.visible || !appId) return
@@ -84,6 +101,10 @@ async function loadPreview() {
     }
     frameSrc.value = apiBase() + openResult.value.entryPath + '?t=' + Date.now()
     frameKey.value += 1
+    // 归属人才有发布权限;非归属人调这个接口会失败,所以按 owner 判断
+    if (openResult.value.owner !== false) {
+      void loadPublishState()
+    }
     emit('opened', openResult.value)
   } catch (error) {
     errorText.value = error?.msg || '打开失败'
@@ -217,35 +238,73 @@ function openPublish() {
   }).catch(() => {}).finally(() => { publishLoading.value = false })
 }
 
+/** 分享面板开关 */
+const shareOpen = ref(false)
+/** 复制成功后的短暂反馈(1.6s 后自动复原) */
+const copied = ref(false)
+let copiedTimer = null
+
 /**
- * 复制分享链接。
+ * 内部分享链接:只带 appId。
  *
- * <p>链接只带 appId —— 同平台**任何已登录用户**打开都能用这个应用,并且
- * 各自拥有自己的助手(运行项目按 (app, user) 唯一,历史/工作区互不可见)。
- * 没登录会被路由拦到登录页,登录后自动回到这个应用。
+ * <p>同平台任何已登录用户打开都能用,各自拥有自己的助手(运行项目按 (app,user) 唯一)。
+ * 与「发布」的区别:分享是登录态内网协作,**有助手**;发布是公网匿名静态站点,**没有助手**。
  */
-async function shareApp() {
+const shareLink = computed(() => {
   const appId = effectiveAppId.value
-  if (!appId) return
-  const { origin } = globalThis.location
-  const link = origin + globalThis.location.pathname + '#/app/' + appId
+  if (!appId) return ''
+  const { origin, pathname } = globalThis.location
+  return origin + pathname + '#/app/' + appId
+})
+
+function openShare() {
+  shareOpen.value = true
+}
+
+function flashCopied() {
+  copied.value = true
+  if (copiedTimer) clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => { copied.value = false }, 1600)
+}
+
+/** 复制文本:优先 clipboard,非安全上下文(局域网 http)退化成选中复制 */
+async function copyText(text) {
+  if (!text) return false
   try {
     if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(link)
-    } else {
-      // 非安全上下文(局域网 http)没有 clipboard API,退化成选中提示
-      const el = document.createElement('textarea')
-      el.value = link
-      document.body.appendChild(el)
-      el.select()
-      document.execCommand('copy')
-      document.body.removeChild(el)
+      await navigator.clipboard.writeText(text)
+      return true
     }
-    toast('分享链接已复制:' + link)
+    const el = document.createElement('textarea')
+    el.value = text
+    el.style.position = 'fixed'
+    el.style.opacity = '0'
+    document.body.appendChild(el)
+    el.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(el)
+    return ok
   } catch (error) {
-    toast('复制失败,请手动复制:' + link)
+    return false
   }
 }
+
+async function copyShare() {
+  if (await copyText(shareLink.value)) {
+    flashCopied()
+  } else {
+    toast('复制失败,请手动选中复制')
+  }
+}
+
+async function copyPublishUrl() {
+  if (await copyText(publishRecord.value?.entryUrl)) {
+    toast('已复制公网地址')
+  } else {
+    toast('复制失败,请手动复制')
+  }
+}
+
 
 function closePublish() {
   publishOpen.value = false
@@ -295,11 +354,20 @@ async function doUnpublish() {
   }
 }
 
-function copyEntryUrl() {
-  const url = publishRecord.value?.entryUrl
-  if (!url) return
-  navigator.clipboard?.writeText(url).then(() => toast('已复制:' + url)).catch(() => toast('复制失败,请手动复制'))
-}
+/** 发布状态芯片的文案与配色 */
+const verifyText = computed(() => {
+  const status = publishRecord.value?.verifyStatus
+  if (status === 'OK') return '已上线'
+  if (status === 'FAILED') return '探测异常'
+  return '待确认'
+})
+
+const verifyClass = computed(() => {
+  const status = publishRecord.value?.verifyStatus
+  if (status === 'OK') return 'app-chip--ok'
+  if (status === 'FAILED') return 'app-chip--warn'
+  return ''
+})
 
 onMounted(() => window.addEventListener('message', onMessage))
 onBeforeUnmount(() => {
@@ -316,28 +384,66 @@ defineExpose({ reload })
   <aside v-if="visible && effectiveAppId" class="app-preview" aria-label="应用预览">
     <header class="app-preview__header">
       <div class="app-preview__title">
-        <span class="app-preview__dot"></span>
+        <span class="app-preview__dot" :class="{ 'is-busy': loading }"></span>
         <strong :title="appName">{{ appName }}</strong>
         <span class="app-preview__badge">预览</span>
       </div>
+
       <div class="app-preview__actions">
         <!-- 助手入口:只有该应用确实配了助手时才出现(存量应用没有,不占位) -->
         <button
           v-if="assistantContext"
           type="button"
-          class="app-preview__btn"
+          class="icon-btn"
           :class="{ 'is-active': assistantOpen }"
-          title="应用助手:在这个应用里查数据、办业务"
+          title="应用助手"
+          aria-label="应用助手"
           @click="assistantOpen = !assistantOpen"
-        >助手</button>
-        <button type="button" class="app-preview__btn" title="复制分享链接:同平台已登录的人打开即可使用,并各自拥有自己的助手" @click="shareApp">分享</button>
-        <button v-if="isOwner" type="button" class="app-preview__btn" title="发布到公网域名" @click="openPublish">发布</button>
-        <button type="button" class="app-preview__btn" title="重新加载预览(代码改过后需先重新构建)" @click="reload">刷新</button>
-        <button type="button" class="app-preview__btn" title="收起预览" @click="emit('close')">收起</button>
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M3 12h2M19 12h2M5.6 18.4L7 17M17 7l1.4-1.4"/>
+            <circle cx="12" cy="12" r="3.2"/>
+          </svg>
+        </button>
+
+        <button type="button" class="icon-btn" title="分享给同事(同平台已登录即可用)" aria-label="分享" @click="openShare">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.8 5.13"/>
+            <path d="M14 11a5 5 0 0 0-7.07 0L4.8 13.12a5 5 0 0 0 7.07 7.07l1.32-1.32"/>
+          </svg>
+        </button>
+
+        <button
+          v-if="isOwner"
+          type="button"
+          class="icon-btn"
+          :class="{ 'is-active': !!publishRecord }"
+          title="发布到公网域名"
+          aria-label="发布"
+          @click="openPublish"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"/>
+          </svg>
+        </button>
+
+        <button type="button" class="icon-btn" title="重新加载预览" aria-label="刷新" :disabled="loading" @click="reload">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" :class="{ 'is-spinning': loading }">
+            <path d="M20 11a8 8 0 1 0-2.34 6M20 5v6h-6"/>
+          </svg>
+        </button>
+
+        <button type="button" class="icon-btn" title="收起预览" aria-label="收起" @click="emit('close')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 6l12 12M18 6L6 18"/>
+          </svg>
+        </button>
       </div>
     </header>
+
     <div class="app-preview__body">
-      <div v-if="errorText" class="app-preview__error">{{ errorText }}</div>
+      <div v-if="errorText" class="app-preview__error" role="alert">{{ errorText }}</div>
       <iframe
         v-else-if="frameSrc"
         ref="frameRef"
@@ -348,7 +454,17 @@ defineExpose({ reload })
         referrerpolicy="no-referrer"
         @load="onFrameLoad"
       ></iframe>
-      <div v-else class="app-preview__loading">正在准备预览…</div>
+      <div v-else class="app-preview__loading">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>正在准备预览…</span>
+      </div>
+
+      <!-- 刷新时的轻遮罩:不白屏,但让人知道正在重新加载 -->
+      <Transition name="app-fade">
+        <div v-if="loading && frameSrc" class="app-preview__veil">
+          <span class="spinner" aria-hidden="true"></span>
+        </div>
+      </Transition>
 
       <!-- 助手浮窗:压在应用下方,不与 iframe 抢高度(应用要能一直看得见) -->
       <div v-if="assistantOpen && assistantContext" class="app-preview__assistant">
@@ -360,68 +476,179 @@ defineExpose({ reload })
       </div>
     </div>
 
-    <!-- 发布弹层:留在预览面板内(桌面端没有全局弹窗容器,操作与预览同屏更好对照) -->
-    <div v-if="publishOpen" class="publish" @click.self="closePublish">
-      <section class="publish__card">
-        <header class="publish__head">
-          <strong>发布应用</strong>
-          <button type="button" class="publish__close" @click="closePublish">✕</button>
-        </header>
-        <div class="publish__body">
-          <p v-if="publishLoading" class="publish__tip">正在读取发布状态…</p>
-          <label class="publish__label" for="publish-domain">域名前缀</label>
-          <div class="publish__input">
-            <input
-              id="publish-domain"
-              v-model="publishDomain"
-              class="publish__field"
-              placeholder="my-notes"
-              maxlength="40"
-              :disabled="publishing"
-              @keyup.enter="doPublish"
-            />
-            <span class="publish__suffix">.{{ publishSuffix }}</span>
-          </div>
-          <p class="publish__tip">
-            只能用英文小写字母、数字和连字符(不能用中文),长度 3~40。
-            <template v-if="publishDomain">发布后访问 <b>https://{{ publishDomain }}.{{ publishSuffix }}/</b></template>
-          </p>
-          <p class="publish__tip publish__tip--dim">
-            发布的是当前构建产物(app/dist):代码改过后先让智能体执行 <code>sh check.sh build</code>,再发布一次覆盖线上内容。
-          </p>
+    <!-- 分享:v-if 而不是 v-show,配合 app-modal 过渡(项目统一的弹层动效) -->
+    <Transition name="app-modal">
+      <div v-if="shareOpen" class="app-modal" @click.self="shareOpen = false">
+        <section class="app-sheet" data-dialog-surface role="dialog" aria-modal="true" aria-label="分享应用">
+          <header class="app-sheet__head">
+            <span class="app-sheet__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.8 5.13"/>
+                <path d="M14 11a5 5 0 0 0-7.07 0L4.8 13.12a5 5 0 0 0 7.07 7.07l1.32-1.32"/>
+              </svg>
+            </span>
+            <div class="app-sheet__titles">
+              <strong>分享应用</strong>
+              <p>同平台已登录的人打开就能用,各自拥有自己的助手</p>
+            </div>
+            <button type="button" class="app-sheet__close" aria-label="关闭" @click="shareOpen = false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M6 6l12 12M18 6L6 18"/>
+              </svg>
+            </button>
+          </header>
 
-          <div v-if="publishRecord" class="publish__record">
-            <div class="publish__row">
-              <span class="publish__url">{{ publishRecord.entryUrl }}</span>
-              <button type="button" class="publish__mini" @click="copyEntryUrl">复制</button>
-              <a class="publish__mini" :href="publishRecord.entryUrl" target="_blank" rel="noopener">打开</a>
+          <div class="app-sheet__body">
+            <div class="app-sheet__section">
+              <span class="app-sheet__label">内部分享链接</span>
+              <div class="app-field">
+                <input
+                  class="app-field__input"
+                  :value="shareLink"
+                  readonly
+                  spellcheck="false"
+                  @focus="$event.target.select()"
+                />
+                <button type="button" class="app-btn app-btn--primary" @click="copyShare">
+                  <svg v-if="!copied" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="11" height="11" rx="2"/>
+                    <path d="M5 15V5a2 2 0 0 1 2-2h8"/>
+                  </svg>
+                  <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 12.5l5 5L20 6.5"/>
+                  </svg>
+                  <span>{{ copied ? '已复制' : '复制链接' }}</span>
+                </button>
+              </div>
             </div>
-            <div class="publish__meta">
-              版本 {{ publishRecord.appVersion || '—' }} · {{ publishRecord.fileCount || 0 }} 个文件
+
+            <ul class="app-hints">
+              <li>打开的人<b>按他自己的身份</b>使用这个应用,数据权限跟着他走。</li>
+              <li>每人有<b>独立的助手</b>:历史对话与运行空间互不可见。</li>
+              <li>链接只带应用编号,不需要逐个授权;没登录会先去登录,登录后自动回到这个应用。</li>
+            </ul>
+
+            <div v-if="publishRecord?.entryUrl" class="app-sheet__section app-sheet__section--note">
+              <span class="app-sheet__label">已发布到公网</span>
+              <a class="app-link" :href="publishRecord.entryUrl" target="_blank" rel="noopener">{{ publishRecord.entryUrl }}</a>
+              <p class="app-hint">
+                公网站点是<b>匿名静态页面</b>:谁都能打开,但没有登录身份,也<b>没有助手</b>。
+                要和同事在内网协作,用上面的分享链接。
+              </p>
             </div>
-            <div v-if="publishRecord.verifyStatus === 'OK'" class="publish__ok">网关探测正常,域名已可直接访问</div>
-            <div v-else-if="publishRecord.verifyStatus === 'FAILED'" class="publish__warn">{{ publishRecord.message }}</div>
           </div>
-        </div>
-        <footer class="publish__foot">
-          <button
-            v-if="publishRecord"
-            type="button"
-            class="publish__btn publish__btn--danger"
-            :disabled="unpublishing"
-            @click="doUnpublish"
-          >{{ unpublishing ? '下线中…' : '下线' }}</button>
-          <span class="publish__spacer"></span>
-          <button type="button" class="publish__btn" @click="closePublish">关闭</button>
-          <button type="button" class="publish__btn publish__btn--primary" :disabled="publishing" @click="doPublish">
-            {{ publishing ? '发布中…' : '发布' }}
-          </button>
-        </footer>
-      </section>
-    </div>
+
+          <footer class="app-sheet__foot">
+            <span class="app-sheet__spacer"></span>
+            <button type="button" class="app-btn" @click="shareOpen = false">关闭</button>
+          </footer>
+        </section>
+      </div>
+    </Transition>
+
+    <!-- 发布 -->
+    <Transition name="app-modal">
+      <div v-if="publishOpen" class="app-modal" @click.self="closePublish">
+        <section class="app-sheet" data-dialog-surface role="dialog" aria-modal="true" aria-label="发布应用">
+          <header class="app-sheet__head">
+            <span class="app-sheet__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"/>
+                <path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"/>
+              </svg>
+            </span>
+            <div class="app-sheet__titles">
+              <strong>{{ publishRecord ? '管理发布' : '发布到公网' }}</strong>
+              <p>把当前构建产物发布成一个公网 HTTPS 站点</p>
+            </div>
+            <button type="button" class="app-sheet__close" aria-label="关闭" @click="closePublish">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M6 6l12 12M18 6L6 18"/>
+              </svg>
+            </button>
+          </header>
+
+          <div class="app-sheet__body">
+            <div v-if="publishLoading" class="app-sheet__loading">
+              <span class="spinner" aria-hidden="true"></span>
+              <span>正在读取发布状态…</span>
+            </div>
+
+            <template v-else>
+              <div class="app-sheet__section">
+                <label class="app-sheet__label" for="publish-domain">域名前缀</label>
+                <div class="app-field">
+                  <input
+                    id="publish-domain"
+                    v-model="publishDomain"
+                    class="app-field__input"
+                    placeholder="my-notes"
+                    maxlength="40"
+                    :disabled="publishing || unpublishing"
+                    @keyup.enter="doPublish"
+                  />
+                  <span class="app-field__suffix">.{{ publishSuffix }}</span>
+                </div>
+                <p class="app-hint">
+                  小写字母、数字、连字符,长度 3~40。
+                  <template v-if="publishDomain">
+                    发布后访问 <b class="app-link">https://{{ publishDomain }}.{{ publishSuffix }}/</b>
+                  </template>
+                </p>
+              </div>
+
+              <div v-if="publishRecord" class="app-sheet__section app-sheet__record">
+                <div class="app-sheet__row">
+                  <span class="app-sheet__label">当前线上</span>
+                  <span class="app-chip" :class="verifyClass">{{ verifyText }}</span>
+                </div>
+                <div class="app-sheet__row">
+                  <a class="app-link" :href="publishRecord.entryUrl" target="_blank" rel="noopener">{{ publishRecord.entryUrl }}</a>
+                  <button type="button" class="app-btn app-btn--ghost" title="复制公网地址" @click="copyPublishUrl">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="9" y="9" width="11" height="11" rx="2"/>
+                      <path d="M5 15V5a2 2 0 0 1 2-2h8"/>
+                    </svg>
+                  </button>
+                </div>
+                <p class="app-hint">版本 {{ publishRecord.appVersion || '—' }} · {{ publishRecord.fileCount || 0 }} 个文件</p>
+                <p v-if="publishRecord.verifyStatus === 'FAILED'" class="app-warn">{{ publishRecord.message }}</p>
+              </div>
+
+              <p class="app-hint app-hint--dim">
+                发布的是 <code>app/dist</code> 快照:代码改过后先让智能体执行 <code>sh check.sh build</code>,再发布一次覆盖线上。
+              </p>
+            </template>
+          </div>
+
+          <footer class="app-sheet__foot">
+            <button
+              v-if="publishRecord"
+              type="button"
+              class="app-btn app-btn--danger"
+              :disabled="unpublishing || publishing"
+              @click="doUnpublish"
+            >
+              <span v-if="unpublishing" class="spinner spinner--sm" aria-hidden="true"></span>
+              <span>{{ unpublishing ? '下线中…' : '下线' }}</span>
+            </button>
+            <span class="app-sheet__spacer"></span>
+            <button type="button" class="app-btn" :disabled="publishing || unpublishing" @click="closePublish">关闭</button>
+            <button
+              type="button"
+              class="app-btn app-btn--primary"
+              :disabled="publishing || unpublishing || !publishDomain"
+              @click="doPublish"
+            >
+              <span v-if="publishing" class="spinner spinner--sm" aria-hidden="true"></span>
+              <span>{{ publishing ? '发布中…' : (publishRecord ? '重新发布' : '发布') }}</span>
+            </button>
+          </footer>
+        </section>
+      </div>
+    </Transition>
   </aside>
 </template>
-
 <style scoped lang="scss">
 .app-preview {
   /* 侧栏内的一块面板:定位与宽度由 ChatView 的 .chat__dock 负责(不覆盖聊天区) */
@@ -468,6 +695,11 @@ defineExpose({ reload })
   box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.12);
 }
 
+.app-preview__dot.is-busy {
+  background: var(--accent, #2563eb);
+  animation: app-dot-pulse 1.1s var(--ease-standard, ease-in-out) infinite;
+}
+
 .app-preview__badge {
   flex: none;
   font-size: 11px;
@@ -479,30 +711,63 @@ defineExpose({ reload })
 
 .app-preview__actions {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 2px;
   flex: none;
 }
 
-.app-preview__btn {
-  border: 1px solid var(--accent-border, #dbe3f0);
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm, 8px);
   background: transparent;
-  color: var(--text-secondary, #475569);
-  border-radius: 8px;
-  padding: 4px 10px;
-  font-size: 12px;
+  color: var(--ai-text2, #475569);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
 
-  &:hover {
-    color: var(--text, #0f172a);
-    border-color: var(--border-strong, #cbd5e1);
+  svg {
+    width: 17px;
+    height: 17px;
+    display: block;
+  }
+
+  &:hover:not(:disabled) {
+    background: var(--ai-hover, rgba(37, 99, 235, 0.06));
+    color: var(--ai-text, #0f172a);
+  }
+
+  &:active:not(:disabled) {
+    transform: scale(0.92);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent, #2563eb);
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  /* 选中(助手已开 / 应用已发布):弱强调,不整块填充 */
+  &.is-active {
+    color: var(--accent, #2563eb);
+    background: var(--accent-weak, rgba(37, 99, 235, 0.1));
   }
 }
 
-/* 助手入口的选中态:与其它按钮同形,只换描边与文字色 */
-.app-preview__btn.is-active {
-  color: var(--accent, #165dff);
-  border-color: var(--accent, #165dff);
+/* 刷新中让图标转起来 */
+.icon-btn svg.is-spinning {
+  animation: app-spin 0.9s linear infinite;
 }
 
 .app-preview__body {
@@ -547,178 +812,396 @@ defineExpose({ reload })
   text-align: center;
   font-size: 13px;
   line-height: 1.8;
-  color: var(--text-secondary, #64748b);
+  color: var(--ai-text2, #64748b);
+}
+
+/* 首次加载:图标 + 文案竖排,与聊天区的等待态一致 */
+.app-preview__loading {
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 重新加载时的轻遮罩:不白屏,但让人知道在忙 */
+.app-preview__veil {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ai-surface-glass, rgba(255, 255, 255, 0.72));
+  backdrop-filter: blur(1.5px);
 }
 
 .app-preview__error {
   color: #b91c1c;
 }
 
-/* ---------- 发布弹层 ---------- */
-.publish {
+/* ============================================================
+   弹层体系:分享与发布共用一套壳,避免两处各写一遍
+   动效走项目既有的 app-modal 过渡(见 style.css),卡片加 data-dialog-surface
+   ============================================================ */
+.app-modal {
   position: absolute;
   inset: 0;
   z-index: 20;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 24px 16px;
-  background: rgba(15, 23, 42, 0.28);
-  backdrop-filter: blur(2px);
+  padding: 20px 14px;
+  overflow-y: auto;
+  background: var(--ai-overlay, rgba(15, 23, 42, 0.32));
+  backdrop-filter: blur(3px);
 }
 
-.publish__card {
+.app-sheet {
   width: 100%;
-  max-width: 420px;
-  border-radius: 14px;
-  background: var(--bg-elevated, #ffffff);
-  border: 1px solid var(--accent-border, #e5eaf3);
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  max-width: 440px;
   display: flex;
   flex-direction: column;
+  border-radius: var(--radius-xl, 20px);
+  border: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
+  background: var(--ai-sheet-bg, #ffffff);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.22), var(--shadow-card, 0 1px 3px rgba(30, 64, 175, 0.06));
   overflow: hidden;
 }
 
-.publish__head {
+.app-sheet__head {
   display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 16px 13px;
+  border-bottom: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
+}
+
+.app-sheet__icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--accent-border, #e5eaf3);
-  font-size: 14px;
-  color: var(--text-primary, #0f172a);
+  justify-content: center;
+  border-radius: var(--radius, 12px);
+  background: var(--accent-weak, rgba(37, 99, 235, 0.1));
+  color: var(--accent, #2563eb);
+
+  svg { width: 18px; height: 18px; }
 }
 
-.publish__close {
-  border: none;
-  background: transparent;
-  color: var(--text-secondary, #64748b);
-  font-size: 13px;
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: 6px;
-
-  &:hover { color: var(--text, #0f172a); background: var(--ai-fill-2, rgba(15, 23, 42, 0.06)); }
-}
-
-.publish__body {
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.publish__label { font-size: 12px; color: var(--text-secondary, #64748b); }
-
-.publish__input { display: flex; align-items: center; gap: 6px; }
-
-.publish__field {
+.app-sheet__titles {
   flex: 1;
   min-width: 0;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--accent-border, #dbe3f0);
-  background: transparent;
-  color: var(--text-primary, #0f172a);
-  font-size: 13px;
-  outline: none;
 
-  &:focus { border-color: var(--border-strong, #94a3b8); }
-  &:disabled { opacity: 0.6; }
-}
+  strong {
+    display: block;
+    font-size: 14px;
+    color: var(--ai-text, #0f172a);
+  }
 
-.publish__suffix { flex: none; font-size: 12px; color: var(--text-secondary, #64748b); }
-
-.publish__tip {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: var(--text-secondary, #64748b);
-
-  b { color: var(--text-primary, #0f172a); }
-  code {
-    font-size: 11px;
-    padding: 0 4px;
-    border-radius: 4px;
-    background: var(--ai-fill-2, rgba(15, 23, 42, 0.06));
+  p {
+    margin: 3px 0 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--ai-text3, #64748b);
   }
 }
 
-.publish__tip--dim { color: var(--text-tertiary, #94a3b8); }
+.app-sheet__close {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: var(--ai-text3, #64748b);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out);
 
-.publish__record {
-  margin-top: 2px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--accent-border, #e5eaf3);
-  background: var(--ai-fill-1, rgba(15, 23, 42, 0.03));
+  svg { width: 15px; height: 15px; }
+
+  &:hover {
+    background: var(--ai-hover, rgba(37, 99, 235, 0.06));
+    color: var(--ai-text, #0f172a);
+  }
+}
+
+.app-sheet__body {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 14px;
+  padding: 14px 16px;
+  overflow-y: auto;
 }
 
-.publish__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.app-sheet__section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
 
-.publish__url {
+.app-sheet__section--note {
+  padding: 10px 12px;
+  border-radius: var(--radius, 12px);
+  border: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
+  background: var(--ai-card-off, #f7faff);
+}
+
+.app-sheet__record {
+  padding: 12px;
+  border-radius: var(--radius, 12px);
+  background: var(--ai-card-off, #f7faff);
+}
+
+.app-sheet__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ai-text2, #475569);
+}
+
+.app-sheet__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.app-sheet__spacer { flex: 1; }
+
+.app-sheet__loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px 0;
   font-size: 12.5px;
-  color: var(--text-primary, #0f172a);
-  word-break: break-all;
+  color: var(--ai-text3, #64748b);
 }
 
-.publish__mini {
-  border: 1px solid var(--accent-border, #dbe3f0);
-  background: transparent;
-  color: var(--text-secondary, #475569);
-  border-radius: 7px;
-  padding: 2px 8px;
-  font-size: 11.5px;
-  cursor: pointer;
-  text-decoration: none;
-
-  &:hover { color: var(--text, #0f172a); }
-}
-
-.publish__meta { font-size: 11.5px; color: var(--text-secondary, #94a3b8); }
-.publish__ok { font-size: 11.5px; color: #0f7b3f; }
-.publish__warn { font-size: 11.5px; line-height: 1.7; color: #b45309; }
-
-.publish__foot {
+.app-sheet__foot {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 14px;
-  border-top: 1px solid var(--accent-border, #e5eaf3);
+  padding: 12px 16px;
+  border-top: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
+  background: var(--ai-fill-1, rgba(37, 99, 235, 0.03));
 }
 
-.publish__spacer { flex: 1; }
+/* ---------- 输入框:用 focus-within 让整行一起亮 ---------- */
+.app-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--ai-border-3, rgba(30, 64, 175, 0.16));
+  border-radius: var(--radius, 12px);
+  background: var(--ai-input-bg, #ffffff);
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
 
-.publish__btn {
-  border: 1px solid var(--accent-border, #dbe3f0);
+  &:focus-within {
+    border-color: var(--accent, #2563eb);
+    box-shadow: 0 0 0 3px var(--accent-weak, rgba(37, 99, 235, 0.1));
+  }
+}
+
+.app-field__input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
   background: transparent;
-  color: var(--text-secondary, #475569);
-  border-radius: 8px;
-  padding: 6px 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12.5px;
+  color: var(--ai-text, #0f172a);
+
+  &::placeholder {
+    color: var(--ai-text3, #94a3b8);
+    font-family: inherit;
+  }
+}
+
+.app-field__suffix {
+  flex: none;
+  padding-right: 6px;
+  font-size: 12px;
+  color: var(--ai-text3, #64748b);
+}
+
+/* ---------- 按钮 ---------- */
+.app-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border: 1px solid var(--ai-border-3, rgba(30, 64, 175, 0.16));
+  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: var(--ai-text2, #475569);
+  font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
 
-  &:hover { color: var(--text, #0f172a); }
-  &:disabled { opacity: 0.6; cursor: default; }
+  svg { width: 14px; height: 14px; }
+
+  &:hover:not(:disabled) {
+    background: var(--ai-hover, rgba(37, 99, 235, 0.06));
+    color: var(--ai-text, #0f172a);
+  }
+
+  &:active:not(:disabled) { transform: scale(0.97); }
+  &:disabled { opacity: 0.5; cursor: default; }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent, #2563eb);
+    outline-offset: 1px;
+  }
 }
 
-.publish__btn--primary {
-  background: var(--text, #0f172a);
-  border-color: var(--text, #0f172a);
-  color: #fff;
+.app-btn--primary {
+  border-color: transparent;
+  background: var(--accent-gradient, linear-gradient(135deg, #3b82f6 0%, #2563eb 100%));
+  color: #ffffff;
 
-  &:hover { color: #fff; opacity: 0.9; }
+  &:hover:not(:disabled) {
+    color: #ffffff;
+    filter: brightness(1.06);
+  }
 }
 
-.publish__btn--danger {
-  border-color: rgba(185, 28, 28, 0.35);
+.app-btn--ghost {
+  border-color: transparent;
+  padding: 4px 6px;
+  color: var(--ai-text3, #64748b);
+
+  &:hover:not(:disabled) {
+    background: var(--ai-hover, rgba(37, 99, 235, 0.06));
+    color: var(--accent, #2563eb);
+  }
+}
+
+.app-btn--danger {
+  border-color: rgba(185, 28, 28, 0.26);
   color: #b91c1c;
 
-  &:hover { color: #b91c1c; background: rgba(185, 28, 28, 0.06); }
+  &:hover:not(:disabled) {
+    background: rgba(185, 28, 28, 0.08);
+    color: #b91c1c;
+  }
 }
+
+/* ---------- 文字 ---------- */
+.app-hints {
+  margin: 0;
+  padding: 0 0 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ai-text3, #64748b);
+
+  li::marker { color: var(--accent, #2563eb); }
+}
+
+.app-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ai-text3, #64748b);
+}
+
+.app-hint--dim {
+  font-size: 11.5px;
+  color: var(--ai-text3, #94a3b8);
+}
+
+.app-hint code,
+.app-hint--dim code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--ai-code-bg, rgba(37, 99, 235, 0.06));
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11px;
+}
+
+.app-warn {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: #b45309;
+}
+
+.app-link {
+  color: var(--accent, #2563eb);
+  font-size: 12.5px;
+  word-break: break-all;
+  text-decoration: none;
+
+  &:hover { text-decoration: underline; }
+}
+
+.app-chip {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--ai-fill-2, rgba(15, 23, 42, 0.06));
+  color: var(--ai-text2, #475569);
+}
+
+.app-chip--ok {
+  background: rgba(15, 123, 63, 0.12);
+  color: #0f7b3f;
+}
+
+.app-chip--warn {
+  background: rgba(180, 83, 9, 0.12);
+  color: #b45309;
+}
+
+/* ---------- 动画 ---------- */
+.spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  opacity: 0.75;
+  animation: app-spin 0.75s linear infinite;
+}
+
+.spinner--sm {
+  width: 12px;
+  height: 12px;
+  border-width: 1.5px;
+}
+
+.app-fade-enter-active,
+.app-fade-leave-active {
+  transition: opacity var(--duration-base, 220ms) var(--ease-out, ease-out);
+}
+
+.app-fade-enter-from,
+.app-fade-leave-to {
+  opacity: 0;
+}
+
+@keyframes app-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
 </style>
