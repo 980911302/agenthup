@@ -66,6 +66,12 @@ const kbLoading = ref(false)
 const timelineLoading = ref(false)
 const timelineLoadingMore = ref(false)
 const timelineHasMore = ref(false)
+/**
+ * 包内「待发送附件」。附件落在**会话工作区**的 uploads/ 下,换会话/新对话时如果不清掉,
+ * 它们会带着上一段会话的路径发出去 —— 新会话的模型读不到那个文件,静默变成死链。
+ * 包内没有「清空全部」的 API,只能自己记着,逐条 dropPending。
+ */
+const pendingAttachments = new Set()
 
 const win = useFloatingWindow({ initialWidth: 360, initialHeight: 540 })
 
@@ -237,6 +243,7 @@ async function loadComposerOptions() {
 function uploadAttachment(file, item) {
   const ctx = props.assistant
   if (!ctx?.agentId) return
+  pendingAttachments.add(item)
   // 上传落的是**会话工作区**(uploads/ 在 sessionId 目录下)。上传期间用户点了新对话
   // 或切了会话,这条附件就会指向上一段会话的目录 —— 新会话的模型读不到,静默变成死链。
   const targetSessionId = sessionId.value
@@ -294,8 +301,16 @@ function onHistoryRemoved(id) {
  */
 async function resolveSession() {
   const ctx = props.assistant
-  if (!ctx?.agentId || !ctx?.projectId) return
+  if (!ctx?.agentId) return
   ready.value = false
+  if (!ctx.projectId) {
+    // 理论上后端一定会给运行项目;真缺了就退化成「本次打开内的一段新对话」,
+    // 不能把 ready 永远停在 false(那样输入框是死的,用户只会觉得坏了)。
+    run.setTurns([])
+    sessionId.value = genId()
+    ready.value = true
+    return
+  }
   let sid = ''
   try {
     const res = await listSession({ pageNum: 1, pageSize: 1, projectId: ctx.projectId })
@@ -336,14 +351,20 @@ async function loadTimeline(id) {
   timelineLoading.value = true
   try {
     const res = await getSessionTimeline(id, { limit: 50 })
+    // 竞态:快速连点两条会话时,先发的那条可能后回来 —— 只认「还是当前会话」的那次响应,
+    // 否则画面会被上一段的旧数据盖掉(会话 id 与消息又对不上)。
+    if (sessionId.value !== id) return
     const rows = Array.isArray(res?.data) ? res.data : (res?.data?.rows || res?.rows || [])
     run.setTurns(buildTurns(rows, res?.specialEvents, res?.runs || res?.data?.runs))
     timelineHasMore.value = !!res?.hasMore
   } catch (error) {
+    if (sessionId.value !== id) return
     console.warn('[assistant] 加载会话消息失败:', error?.msg || error)
     run.setTurns([])
     timelineHasMore.value = false
   } finally {
+    // 数据写入要防串台,但 loading 是 UI 标志:无条件复位,否则被竞态丢弃的那次
+    // 会把它永远停在 true(消息区一直显示骨架屏 / 翻页转圈)。
     timelineLoading.value = false
   }
 }
@@ -354,9 +375,12 @@ async function loadOlder() {
   const turns = run.turns.value
   const beforeMessageId = turns[0]?.userMsg?.messageId
   if (!beforeMessageId) return
+  const targetId = sessionId.value
   timelineLoadingMore.value = true
   try {
-    const res = await getSessionTimeline(sessionId.value, { limit: 50, beforeMessageId })
+    const res = await getSessionTimeline(targetId, { limit: 50, beforeMessageId })
+    // 翻页途中切了会话:这一页属于上一段对话,拼进来就串了
+    if (sessionId.value !== targetId) return
     const rows = res?.data?.rows || res?.data || res?.rows || []
     const older = buildTurns(rows, res?.specialEvents, res?.runs || res?.data?.runs)
     if (older.length) run.turns.value = [...older, ...run.turns.value]
@@ -395,6 +419,7 @@ async function switchSession(row) {
   ready.value = false
   sessionId.value = id
   if (typeof row !== 'string') kbIds.value = parseKbIds(row?.kbIds)
+  resetComposerInput()
   await loadTimeline(id)
   try {
     await run.watchSession(id)
@@ -426,11 +451,24 @@ function newSession() {
   // 本轮技能/知识库跟着复位:新会话不该继承上一段的选择
   skillIds.value = []
   kbIds.value = []
+  resetComposerInput()
   // 新会话还不存在,不能 watch(否则报「会话不存在」并卡死输入框);
   // 发送时后端会建会话,SDK 自己会订阅。
   ready.value = true
   void focusInput()
   toast('已开始新对话,发出第一条消息后会进入历史')
+}
+
+/**
+ * 清掉输入框里的草稿与待发送附件。
+ *
+ * <p>草稿留着会让人以为「新对话把原话接过去了」;附件更要紧 —— 它的路径属于上一段
+ * 会话的工作区,发到新会话里模型读不到。切换会话同样要清。
+ */
+function resetComposerInput() {
+  inputRef.value?.setText?.('')
+  for (const item of pendingAttachments) inputRef.value?.dropPending?.(item)
+  pendingAttachments.clear()
 }
 
 /** 把焦点放回输入框:新开对话以后光标就该在那儿 */
@@ -461,6 +499,8 @@ async function send(data) {
   // @ 技能是「本轮」语义:发出去就清空,否则后面每轮都重复注入一遍技能正文
   skillIds.value = []
   kbIds.value = pickedKbIds
+  // 包内在发送成功时已经把待发送清空了,这边同步清掉引用
+  pendingAttachments.clear()
 }
 
 /** 双击头部最大化 / 还原 */
@@ -497,6 +537,9 @@ watch(open, value => {
 /** Esc:先退出历史页,再退空间,最后收起浮窗 */
 function onKeydown(event) {
   if (event.key !== 'Escape' || !open.value) return
+  // 输入框里的 Esc 已经有人管:包内处理 @ 技能 / 快捷指令弹层时会 preventDefault。
+  // 那种情况再收起整张卡片,就是「想关下拉却把面板关了」。
+  if (event.defaultPrevented) return
   if (historyOpen.value) {
     historyOpen.value = false
     return
