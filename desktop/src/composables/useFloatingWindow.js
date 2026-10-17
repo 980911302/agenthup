@@ -212,6 +212,9 @@ export function useFloatingWindow(options = {}) {
   /** 头部按下 → 拖动。按钮上按下的不拖(否则点历史/收起会顺手把窗口拖走)。 */
   function onHeaderPointerDown(event, el) {
     if (event.button !== 0) return
+    // 最大化是「铺满容器」而不是一组几何数字:这时拖动会把 360×540 写回去,
+    // 而 .is-max 的 class 还留着(样式与几何打架),所以最大化时不响应拖动。
+    if (maximized.value) return
     if (event.target?.closest?.('button, a, input, textarea, select')) return
     const host = hostSize(el)
     const start = freeze(el)

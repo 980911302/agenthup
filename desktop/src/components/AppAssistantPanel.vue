@@ -57,8 +57,6 @@ const spaceOpen = ref(false)
  * 附件同理 —— 那个 `+` 一直是渲染着的,只是之前没人接 `upload` 事件,点了没反应。
  */
 const inputRef = ref(null)
-/** 历史页实例:卡片重新打开时让它重拉一次 */
-const historyRef = ref(null)
 const skills = ref([])
 const skillIds = ref([])
 const kbs = ref([])
@@ -131,7 +129,7 @@ function onFabPointerDown(event) {
     el.style.right = 'auto'
     el.style.bottom = 'auto'
   }
-  const onUp = () => {
+  const onUp = upEvent => {
     globalThis.removeEventListener('pointermove', onMove)
     globalThis.removeEventListener('pointerup', onUp)
     globalThis.removeEventListener('pointercancel', onUp)
@@ -142,8 +140,11 @@ function onFabPointerDown(event) {
     } catch (error) {
       // 捕获已随 pointerup 自动释放
     }
+    // 只有真正的 pointerup 才算「点了一下」:pointercancel / 捕获被系统收走时
+    // 用户按着的是一段被打断的拖动,这时弹出卡片是误触。
+    const aborted = upEvent?.type === 'pointercancel' || upEvent?.type === 'lostpointercapture'
     if (moved) fabPos.value = next
-    else openCard()
+    else if (!aborted) openCard()
   }
   globalThis.document?.documentElement.classList.add('is-ia-dragging')
   // 同浮窗缩放:气泡也压在预览 iframe 上,拖出去以后 iframe 会吞掉 pointermove/pointerup。
@@ -236,8 +237,16 @@ async function loadComposerOptions() {
 function uploadAttachment(file, item) {
   const ctx = props.assistant
   if (!ctx?.agentId) return
-  uploadWorkspaceFile(sessionId.value, file, null, ctx?.projectId ?? null)
+  // 上传落的是**会话工作区**(uploads/ 在 sessionId 目录下)。上传期间用户点了新对话
+  // 或切了会话,这条附件就会指向上一段会话的目录 —— 新会话的模型读不到,静默变成死链。
+  const targetSessionId = sessionId.value
+  uploadWorkspaceFile(targetSessionId, file, null, ctx?.projectId ?? null)
     .then(res => {
+      if (sessionId.value !== targetSessionId) {
+        inputRef.value?.dropPending(item)
+        toast('会话已切换,「' + item.name + '」已从待发送里移除,请在新会话里重新选择')
+        return
+      }
       const data = res?.data || {}
       item.path = data.path
       item.name = data.name || item.name
@@ -475,10 +484,14 @@ async function patchPlaceholder() {
 }
 
 watch(open, value => {
-  if (!value) return
+  if (!value) {
+    // 收起卡片时把两个盖在内容上的面板收掉:重开应当回到对话,
+    // 而不是「上次停在历史页」——那会让人以为点错了。
+    historyOpen.value = false
+    spaceOpen.value = false
+    return
+  }
   void patchPlaceholder()
-  // 收起只是 v-show,历史页不会重新挂载:重新打开时补一次刷新,免得看到过期列表
-  if (historyOpen.value) historyRef.value?.reload?.()
 })
 
 /** Esc:先退出历史页,再退空间,最后收起浮窗 */
@@ -497,7 +510,8 @@ function onKeydown(event) {
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
-  void loadComposerOptions()
+  // 没有助手(存量应用)时组件整体不渲染,别为它白打两个资源接口
+  if (props.assistant?.agentId) void loadComposerOptions()
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
@@ -591,7 +605,6 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         <!-- 历史对话:独立页面,盖住卡片内容(缩放手柄 z-index 更高,仍可拉) -->
         <AppAssistantHistory
           v-if="historyOpen"
-          ref="historyRef"
           :project-id="spaceProjectId"
           :current-session-id="sessionId"
           @back="historyOpen = false"

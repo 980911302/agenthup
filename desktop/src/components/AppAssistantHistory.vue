@@ -30,7 +30,6 @@ const sessions = ref([])
 const total = ref(0)
 const loading = ref(false)
 const query = ref('')
-const listRef = ref(null)
 
 let searchTimer = 0
 watch(query, () => {
@@ -141,7 +140,6 @@ async function remove(row) {
   emit('removed', row.sessionId)
 }
 
-defineExpose({ reload: load })
 </script>
 
 <template>
@@ -181,7 +179,7 @@ defineExpose({ reload: load })
       </button>
     </div>
 
-    <div ref="listRef" class="ia-hist__list">
+    <div class="ia-hist__list">
       <div v-if="loading" class="ia-hist__hint">加载中…</div>
       <template v-else-if="groups.length">
         <section v-for="group in groups" :key="group.key" class="ia-hist__group">

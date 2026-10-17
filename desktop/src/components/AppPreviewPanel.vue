@@ -22,7 +22,6 @@ const props = defineProps({
   app: { type: Object, default: null },
   /** 只给 id 的模式(分享页):没有应用实体时用它 */
   appId: { type: [Number, String], default: null },
-  sessionId: { type: String, default: '' },
   /**
    * 纯净模式:只留应用本身(没有顶栏、没有助手浮窗)。
    *

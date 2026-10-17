@@ -955,7 +955,6 @@ onBeforeUnmount(() => {
         ref="appPanelRef"
         :visible="appPanelOpen"
         :app="boundApp"
-        :session-id="conversationId"
         @close="appPanelOpen = false"
       />
     </aside>
