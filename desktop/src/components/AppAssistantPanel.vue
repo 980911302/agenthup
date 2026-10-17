@@ -35,6 +35,8 @@ const ready = ref(false)
 const open = ref(false)
 /** 该运行项目下的历史会话 */
 const history = ref([])
+/** 历史搜索词:本地过滤(最多 30 条,不值得为它多打一次接口) */
+const historyQuery = ref('')
 const historyOpen = ref(false)
 /** 空间面板:助手自己的运行工作区,在卡片内展开 */
 const spaceOpen = ref(false)
@@ -130,6 +132,13 @@ async function newSession() {
   }
   void loadHistory()
 }
+
+/** 按标题过滤历史(空词返回全部) */
+const filteredHistory = computed(() => {
+  const q = historyQuery.value.trim().toLowerCase()
+  if (!q) return history.value
+  return history.value.filter(row => historyLabel(row).toLowerCase().includes(q))
+})
 
 function historyLabel(row) {
   return (row?.title || '').trim() || '未命名对话'
@@ -245,9 +254,20 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 
         <!-- 历史对话 -->
         <div v-if="historyOpen" class="ia-history">
-          <div v-if="!history.length" class="ia-history__empty">还没有历史对话</div>
+          <div v-if="history.length" class="ia-history__search">
+            <input
+              v-model="historyQuery"
+              class="ia-history__input"
+              type="search"
+              placeholder="搜索历史对话…"
+              spellcheck="false"
+            />
+          </div>
+          <div v-if="!filteredHistory.length" class="ia-history__empty">
+            {{ history.length ? '没有匹配的对话' : '还没有历史对话' }}
+          </div>
           <button
-            v-for="row in history"
+            v-for="row in filteredHistory"
             :key="row.sessionId"
             type="button"
             class="ia-history__item"
@@ -511,6 +531,32 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   overflow-y: auto;
   border-bottom: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
   background: var(--ai-card-off, #f7faff);
+}
+
+.ia-history__search {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ai-border-1, rgba(30, 64, 175, 0.06));
+}
+
+.ia-history__input {
+  width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--ai-border-3, rgba(30, 64, 175, 0.16));
+  border-radius: var(--radius-sm, 8px);
+  background: var(--ai-input-bg, #ffffff);
+  font-size: 12px;
+  color: var(--ai-text, #0f172a);
+  outline: none;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
+
+  &::placeholder { color: var(--ai-text3, #94a3b8); }
+
+  &:focus {
+    border-color: var(--accent, #2563eb);
+    box-shadow: 0 0 0 3px var(--accent-weak, rgba(37, 99, 235, 0.1));
+  }
 }
 
 .ia-history__empty {
