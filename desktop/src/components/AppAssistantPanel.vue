@@ -43,6 +43,77 @@ const spaceOpen = ref(false)
 
 const win = useFloatingWindow({ initialWidth: 360, initialHeight: 540 })
 
+/** 气泡位置(相对应用区);null = 默认贴右下角 */
+const fabRef = ref(null)
+const fabPos = ref(null)
+const fabStyle = computed(() => (fabPos.value
+  ? { left: fabPos.value.left + 'px', top: fabPos.value.top + 'px', right: 'auto', bottom: 'auto' }
+  : {}))
+/** 拖动中发现位移才开始移动,否则算点击 */
+const FAB_DRAG_THRESHOLD = 4
+
+function clampTo(value, lo, hi) {
+  if (hi < lo) return lo
+  return Math.min(Math.max(value, lo), hi)
+}
+
+/** 气泡所在容器(应用预览区)的尺寸 */
+function containerBox() {
+  const host = fabRef.value?.parentElement
+  if (!host) return { w: globalThis.innerWidth, h: globalThis.innerHeight, left: 0, top: 0 }
+  const rect = host.getBoundingClientRect()
+  return { w: rect.width, h: rect.height, left: rect.left, top: rect.top }
+}
+
+/**
+ * 气泡拖动。
+ *
+ * <p>和普通浮窗不同:气泡本身也是「点击打开」的按钮,所以必须区分「拖」和「点」——
+ * 位移超过阈值才算拖,否则松手就打开卡片。否则一拖就顺手弹出窗口。
+ */
+function onFabPointerDown(event) {
+  if (event.button !== 0) return
+  const host = containerBox()
+  const rect = fabRef.value.getBoundingClientRect()
+  const startLeft = rect.left - host.left
+  const startTop = rect.top - host.top
+  const originX = event.clientX
+  const originY = event.clientY
+  let moved = false
+  event.preventDefault()
+
+  const onMove = move => {
+    const dx = move.clientX - originX
+    const dy = move.clientY - originY
+    if (!moved && Math.abs(dx) + Math.abs(dy) < FAB_DRAG_THRESHOLD) return
+    moved = true
+    fabPos.value = {
+      left: clampTo(startLeft + dx, 0, host.w - rect.width),
+      top: clampTo(startTop + dy, 0, host.h - rect.height)
+    }
+  }
+  const onUp = () => {
+    globalThis.removeEventListener('pointermove', onMove)
+    globalThis.removeEventListener('pointerup', onUp)
+    globalThis.removeEventListener('pointercancel', onUp)
+    if (!moved) openCard()
+  }
+  globalThis.addEventListener('pointermove', onMove)
+  globalThis.addEventListener('pointerup', onUp)
+  globalThis.addEventListener('pointercancel', onUp)
+}
+
+/** 打开卡片:让卡片右下角贴着气泡,视觉上像是从气泡长出来 */
+function openCard() {
+  if (fabPos.value) {
+    const host = containerBox()
+    const left = clampTo(fabPos.value.left - (win.width.value - 46), 0, host.w - win.width.value)
+    const top = clampTo(fabPos.value.top - (win.height.value - 46), 0, host.h - win.height.value)
+    win.position.value = { left, top }
+  }
+  open.value = true
+}
+
 const turns = run.turns
 const streaming = computed(() => run.status.value === 'streaming')
 const canSend = computed(() => ready.value && !streaming.value)
@@ -340,11 +411,13 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
     <Transition name="ia-pop">
       <button
         v-if="!open"
+        ref="fabRef"
         type="button"
         class="ia-fab"
-        :title="title"
+        :style="fabStyle"
+        title="拖动可移动,点击打开"
         :aria-label="title"
-        @click="open = true"
+        @pointerdown="onFabPointerDown"
       >
         <span class="ia-fab__emoji" aria-hidden="true">{{ emoji }}</span>
         <span v-if="streaming" class="ia-fab__ping" aria-hidden="true"></span>
@@ -368,6 +441,10 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   right: 12px;
   bottom: 12px;
   pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+
+  &:active { cursor: grabbing; }
   width: 46px;
   height: 46px;
   display: inline-flex;
