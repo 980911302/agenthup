@@ -95,8 +95,13 @@ export function useFloatingWindow(options = {}) {
     })
   }
 
-  /** 右下角按下 → 缩放。只改尺寸,不动左上角。 */
-  function onResizePointerDown(event, el) {
+  /**
+   * 缩放。dir 支持四边与四角:n / s / e / w / ne / nw / se / sw。
+   *
+   * <p>按西/北侧时要同时改左上角坐标(否则窗口会「边缩边跑」),
+   * 并且以「对边固定」为约束算尺寸,避免拖过界后跳变。
+   */
+  function onResizePointerDown(event, el, dir) {
     if (event.button !== 0) return
     const host = hostSize(el)
     const start = freeze(el)
@@ -104,13 +109,37 @@ export function useFloatingWindow(options = {}) {
     const originY = event.clientY
     const startW = width.value
     const startH = height.value
+    const startLeft = start.left
+    const startTop = start.top
     event.preventDefault()
     event.stopPropagation()
     track(el, move => {
-      const maxW = Math.max(minWidth, host.w - start.left)
-      const maxH = Math.max(minHeight, host.h - start.top)
-      width.value = clamp(startW + (move.clientX - originX), minWidth, maxW)
-      height.value = clamp(startH + (move.clientY - originY), minHeight, maxH)
+      const dx = move.clientX - originX
+      const dy = move.clientY - originY
+      let left = startLeft
+      let top = startTop
+      let w = startW
+      let h = startH
+
+      if (dir.includes('e')) {
+        w = clamp(startW + dx, minWidth, host.w - startLeft)
+      }
+      if (dir.includes('s')) {
+        h = clamp(startH + dy, minHeight, host.h - startTop)
+      }
+      if (dir.includes('w')) {
+        // 左边往右拖 → 变窄,同时 left 右移;上限是不能超过原右边界
+        w = clamp(startW - dx, minWidth, startLeft + startW)
+        left = startLeft + (startW - w)
+      }
+      if (dir.includes('n')) {
+        h = clamp(startH - dy, minHeight, startTop + startH)
+        top = startTop + (startH - h)
+      }
+
+      width.value = w
+      height.value = h
+      position.value = { left, top }
     })
   }
 

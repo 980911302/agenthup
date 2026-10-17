@@ -35,6 +35,12 @@ const ready = ref(false)
 
 /** 展开/折叠(组件自己管,父级不需要开关) */
 const open = ref(false)
+/**
+ * 是否已经打开过一次。
+ * 首次打开后卡片保持挂载(用 v-show 收起),之后的开关就不再重新挂
+ * ChatBody / MessageInput —— 这两个是重组件,每次 v-if 重建会有明显卡顿。
+ */
+const everOpened = ref(false)
 /** 该运行项目下的历史会话 */
 const history = ref([])
 /** 历史搜索词:本地过滤(最多 30 条,不值得为它多打一次接口) */
@@ -115,6 +121,7 @@ function openCard() {
     const top = clampTo(fabPos.value.top - (win.height.value - fabHeight), 0, host.h - win.height.value)
     win.position.value = { left, top }
   }
+  everOpened.value = true
   open.value = true
 }
 
@@ -285,6 +292,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 // 换应用/换助手 → 收起、复位几何并重新解析(对齐 baize 的 scopeKey 语义)
 watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) => {
   open.value = false
+  everOpened.value = false
   historyOpen.value = false
   spaceOpen.value = false
   win.reset()
@@ -302,7 +310,8 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
     <!-- 展开:可拖动/缩放的浮窗 -->
     <Transition name="ia-pop">
       <section
-        v-if="open"
+        v-if="everOpened"
+        v-show="open"
         ref="cardRef"
         class="ia-card"
         :class="{ 'is-max': win.maximized.value, 'is-dragging': win.dragging.value }"
@@ -460,14 +469,22 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
           />
         </div>
 
-        <!-- 右下角缩放把手 -->
-        <span
-          v-if="!win.maximized.value"
-          class="ia-resize"
-          title="拖动调整大小"
-          aria-hidden="true"
-          @pointerdown="win.onResizePointerDown($event, cardRef)"
-        ></span>
+        <!-- 四边 + 四角都能拉(窗口该有的手感);se 上保留可见斜纹作为提示 -->
+        <template v-if="!win.maximized.value">
+          <span class="ia-rz ia-rz--n" aria-hidden="true" @pointerdown="win.onResizePointerDown($event, cardRef, 'n')"></span>
+          <span class="ia-rz ia-rz--s" aria-hidden="true" @pointerdown="win.onResizePointerDown($event, cardRef, 's')"></span>
+          <span class="ia-rz ia-rz--w" aria-hidden="true" @pointerdown="win.onResizePointerDown($event, cardRef, 'w')"></span>
+          <span class="ia-rz ia-rz--e" aria-hidden="true" @pointerdown="win.onResizePointerDown($event, cardRef, 'e')"></span>
+          <span class="ia-rz ia-rz--nw" aria-hidden="true" @pointerdown="win.onResizePointerDown($event, cardRef, 'nw')"></span>
+          <span class="ia-rz ia-rz--ne" aria-hidden="true" @pointerdown="win.onResizePointerDown($event, cardRef, 'ne')"></span>
+          <span class="ia-rz ia-rz--sw" aria-hidden="true" @pointerdown="win.onResizePointerDown($event, cardRef, 'sw')"></span>
+          <span
+            class="ia-rz ia-rz--se ia-resize"
+            title="拖动调整大小"
+            aria-hidden="true"
+            @pointerdown="win.onResizePointerDown($event, cardRef, 'se')"
+          ></span>
+        </template>
       </section>
     </Transition>
 
@@ -483,7 +500,6 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         :aria-label="title"
         @pointerdown="onFabPointerDown"
       >
-        <span class="ia-fab__text">AI助手</span>
         <span class="ia-fab__mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 8V4H8"/>
@@ -494,6 +510,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
             <path d="M9 13v2"/>
           </svg>
         </span>
+        <span class="ia-fab__text">AI助手</span>
         <span v-if="streaming" class="ia-fab__ping" aria-hidden="true"></span>
       </button>
     </Transition>
@@ -526,7 +543,6 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
   border: none;
   border-radius: 999px;
   background:
@@ -906,28 +922,39 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 .ia-history__time { flex: none; font-size: 11px; color: var(--ai-text3, #94a3b8); }
 
 /* ---------- 缩放把手 ---------- */
-.ia-resize {
+/* 缩放热区:四边 6px 细条 + 四角 16px;只有指针落在上面才接管 */
+.ia-rz {
   position: absolute;
-  /* 卡片的圆角是 20px:把手必须往里让,否则整块落在圆角外侧被 overflow 裁掉大半,
-     看得见一点点、也几乎点不到 —— 这就是「拉不大」的直接原因 */
+  z-index: 6;
+  touch-action: none;
+  background: transparent;
+}
+
+.ia-rz--n { top: 0; left: 18px; right: 18px; height: 6px; cursor: ns-resize; }
+.ia-rz--s { bottom: 0; left: 18px; right: 18px; height: 6px; cursor: ns-resize; }
+.ia-rz--w { left: 0; top: 18px; bottom: 18px; width: 6px; cursor: ew-resize; }
+.ia-rz--e { right: 0; top: 18px; bottom: 18px; width: 6px; cursor: ew-resize; }
+
+.ia-rz--nw { top: 0; left: 0; width: 18px; height: 18px; cursor: nwse-resize; }
+.ia-rz--ne { top: 0; right: 0; width: 18px; height: 18px; cursor: nesw-resize; }
+.ia-rz--sw { bottom: 0; left: 0; width: 18px; height: 18px; cursor: nesw-resize; }
+
+/* 右下角:热区 + 看得见的三道斜纹(圆角是 20px,所以往里让 6px 才不会被裁掉) */
+.ia-rz--se {
   right: 6px;
   bottom: 6px;
   width: 20px;
   height: 20px;
-  z-index: 6;
   border-radius: 6px;
   cursor: nwse-resize;
-  touch-action: none;
-  transition:
-    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    opacity var(--duration-fast, 140ms) var(--ease-out, ease-out);
-
-  /* 三道斜线:常驻可见,不再依赖 hover 才看得出 */
+  opacity: 0.8;
   background-image:
     linear-gradient(135deg, transparent 0 46%, var(--ai-border-3, rgba(30, 64, 175, 0.34)) 46% 54%, transparent 54%),
     linear-gradient(135deg, transparent 0 66%, var(--ai-border-3, rgba(30, 64, 175, 0.34)) 66% 74%, transparent 74%),
     linear-gradient(135deg, transparent 0 86%, var(--ai-border-3, rgba(30, 64, 175, 0.34)) 86% 94%, transparent 94%);
-  opacity: 0.8;
+  transition:
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    opacity var(--duration-fast, 140ms) var(--ease-out, ease-out);
 
   &:hover {
     opacity: 1;
@@ -937,19 +964,6 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
       linear-gradient(135deg, transparent 0 66%, var(--accent, #2563eb) 66% 74%, transparent 74%),
       linear-gradient(135deg, transparent 0 86%, var(--accent, #2563eb) 86% 94%, transparent 94%);
   }
-
-  z-index: 4;
-  cursor: nwse-resize;
-  touch-action: none;
-  background: linear-gradient(
-    135deg,
-    transparent 0 52%,
-    var(--ai-border-3, rgba(30, 64, 175, 0.28)) 52% 60%,
-    transparent 60% 72%,
-    var(--ai-border-3, rgba(30, 64, 175, 0.28)) 72% 80%,
-    transparent 80%
-  );
-  border-bottom-right-radius: var(--radius-xl, 20px);
 }
 
 /* ---------- 动效:从气泡位置展开 ---------- */
@@ -957,12 +971,12 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 .ia-pop-leave-active {
   transition:
     opacity var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    transform var(--duration-base, 220ms) var(--ease-bounce, cubic-bezier(0.34, 1.56, 0.64, 1));
+    transform var(--duration-fast, 160ms) var(--ease-out, ease-out);
 }
 
 .ia-pop-enter-from,
 .ia-pop-leave-to {
   opacity: 0;
-  transform: translateY(8px) scale(0.94);
+  transform: translateY(6px);
 }
 </style>
