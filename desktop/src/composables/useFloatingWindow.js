@@ -22,6 +22,8 @@ export function useFloatingWindow(options = {}) {
   /** null = 贴父容器右下角(默认);有值表示用户拖过,用显式 left/top */
   const position = ref(null)
   const maximized = ref(false)
+  /** 是否正在拖动/缩放(给 cursor 用,让「能拖」这件事有反馈) */
+  const dragging = ref(false)
   /** 最大化前的几何,用于还原 */
   let restore = null
   /** 进行中的交互 */
@@ -61,8 +63,10 @@ export function useFloatingWindow(options = {}) {
   }
 
   function track(target, onMove, onEnd) {
+    dragging.value = true
     const move = event => onMove(event)
     const up = () => {
+      dragging.value = false
       globalThis.removeEventListener('pointermove', move)
       globalThis.removeEventListener('pointerup', up)
       globalThis.removeEventListener('pointercancel', up)
@@ -136,5 +140,5 @@ export function useFloatingWindow(options = {}) {
     if (session) session.up()
   })
 
-  return { width, height, position, maximized, style, onHeaderPointerDown, onResizePointerDown, toggleMaximize, reset }
+  return { width, height, position, maximized, dragging, style, onHeaderPointerDown, onResizePointerDown, toggleMaximize, reset }
 }

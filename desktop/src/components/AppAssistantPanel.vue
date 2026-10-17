@@ -207,7 +207,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         v-if="open"
         ref="cardRef"
         class="ia-card"
-        :class="{ 'is-max': win.maximized.value }"
+        :class="{ 'is-max': win.maximized.value, 'is-dragging': win.dragging.value }"
         :style="win.style.value"
         role="dialog"
         aria-label="应用助手"
@@ -218,6 +218,13 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
           @pointerdown="win.onHeaderPointerDown($event, cardRef)"
           @dblclick="onHeaderDoubleClick"
         >
+          <span class="ia-grip" aria-hidden="true">
+            <svg viewBox="0 0 10 16" fill="currentColor">
+              <circle cx="3" cy="3" r="1.2"/><circle cx="7" cy="3" r="1.2"/>
+              <circle cx="3" cy="8" r="1.2"/><circle cx="7" cy="8" r="1.2"/>
+              <circle cx="3" cy="13" r="1.2"/><circle cx="7" cy="13" r="1.2"/>
+            </svg>
+          </span>
           <span class="ia-card__emoji" aria-hidden="true">{{ emoji }}</span>
           <span class="ia-card__name" :title="title">{{ title }}</span>
 
@@ -433,12 +440,32 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   gap: 4px;
   padding: 8px 8px 8px 12px;
   border-bottom: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
-  cursor: move;
+  cursor: grab;
   user-select: none;
   touch-action: none;
 
+  /* 拖动中:抓手闭上,并禁掉子元素的选择 */
+  .ia-card.is-dragging & { cursor: grabbing; }
+
   /* 按钮上不要显示移动光标 */
   .ia-icon { cursor: pointer; }
+}
+
+.ia-grip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 20px;
+  margin-right: 2px;
+  color: var(--ai-text3, #94a3b8);
+  opacity: 0.7;
+  transition: opacity var(--duration-fast, 140ms) var(--ease-out, ease-out);
+
+  svg { width: 8px; height: 14px; display: block; }
+
+  .ia-card__head:hover & { opacity: 1; }
 }
 
 .ia-card__emoji { font-size: 15px; line-height: 1; }
@@ -601,8 +628,18 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
+  transition: background var(--duration-fast, 140ms) var(--ease-out, ease-out);
+
+  /* 悬停时整块浅底,提示「这里可以拖」 */
+  &:hover {
+    background:
+      linear-gradient(135deg, transparent 0 52%, var(--accent, #2563eb) 52% 60%,
+      transparent 60% 72%, var(--accent, #2563eb) 72% 80%, transparent 80%),
+      var(--accent-weak, rgba(37, 99, 235, 0.1));
+  }
+
   z-index: 4;
   cursor: nwse-resize;
   touch-action: none;
