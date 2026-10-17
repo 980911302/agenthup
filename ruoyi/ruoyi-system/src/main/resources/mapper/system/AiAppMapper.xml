@@ -14,6 +14,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="templateId"      column="template_id"      />
         <result property="templateCode"    column="template_code"    />
         <result property="templateVersion" column="template_version" />
+        <result property="runtimeAgentId"  column="runtime_agent_id" />
         <result property="delFlag"         column="del_flag"         />
         <result property="createBy"        column="create_by"        />
         <result property="createTime"      column="create_time"      />
@@ -24,7 +25,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 
     <sql id="selectAiAppVo">
         select app_id, app_name, description, owner_user_id, session_id, project_id,
-               template_id, template_code, template_version, del_flag,
+               template_id, template_code, template_version, runtime_agent_id, del_flag,
                create_by, create_time, update_by, update_time, remark
         from ai_app
     </sql>
@@ -67,6 +68,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="templateId != null">template_id,</if>
             <if test="templateCode != null and templateCode != ''">template_code,</if>
             <if test="templateVersion != null and templateVersion != ''">template_version,</if>
+            <if test="runtimeAgentId != null">runtime_agent_id,</if>
             <if test="remark != null">remark,</if>
             <if test="createBy != null and createBy != ''">create_by,</if>
             create_time
@@ -80,6 +82,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="templateId != null">#{templateId},</if>
             <if test="templateCode != null and templateCode != ''">#{templateCode},</if>
             <if test="templateVersion != null and templateVersion != ''">#{templateVersion},</if>
+            <if test="runtimeAgentId != null">#{runtimeAgentId},</if>
             <if test="remark != null">#{remark},</if>
             <if test="createBy != null and createBy != ''">#{createBy},</if>
             sysdate()

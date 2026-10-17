@@ -2,11 +2,14 @@ package com.ruoyi.system.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -31,6 +34,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.system.ai.app.AiAppAssistantService;
 import com.ruoyi.system.ai.app.AiAppOpenResult;
 import com.ruoyi.system.ai.app.AiAppPreviewService;
 import com.ruoyi.system.ai.appdata.AppDataProperties;
@@ -62,6 +66,7 @@ class AiAppServiceImplTest
     private AppDataService appDataService;
     private AppDataProperties appDataProperties;
     private AiAppPreviewService aiAppPreviewService;
+    private AiAppAssistantService aiAppAssistantService;
     private WorkspaceScopeService workspaceScopeService;
     private AiAppServiceImpl service;
 
@@ -77,6 +82,7 @@ class AiAppServiceImplTest
         appDataProperties.setPublicUrl("/app-data");
         aiAppPreviewService = mock(AiAppPreviewService.class);
         workspaceScopeService = mock(WorkspaceScopeService.class);
+        aiAppAssistantService = mock(AiAppAssistantService.class);
 
         service = new AiAppServiceImpl();
         ReflectionTestUtils.setField(service, "aiAppMapper", appMapper);
@@ -86,6 +92,7 @@ class AiAppServiceImplTest
         ReflectionTestUtils.setField(service, "appDataProperties", appDataProperties);
         ReflectionTestUtils.setField(service, "aiAppPreviewService", aiAppPreviewService);
         ReflectionTestUtils.setField(service, "workspaceScopeService", workspaceScopeService);
+        ReflectionTestUtils.setField(service, "aiAppAssistantService", aiAppAssistantService);
         ReflectionTestUtils.setField(service, "aiToolProperties", new AiToolProperties());
     }
 
@@ -244,6 +251,47 @@ class AiAppServiceImplTest
         assertEquals("app_5", result.profile());
         assertEquals(1790000000L, result.expiresAt());
         assertEquals("/ai/app/preview/0123456789abcdef0123456789abcdef/index.html", result.entryPath());
+    }
+
+    @Test
+    void openAppIncludesAssistantContextWhenAppHasOne()
+    {
+        AiApp bound = app(5L);
+        bound.setOwnerUserId(USER_ID);
+        bound.setAppName("考勤系统");
+        bound.setRuntimeAgentId(77L);
+        when(appMapper.selectAiAppById(5L)).thenReturn(bound);
+        when(appDataService.mintToken(5L, USER_ID, null)).thenReturn(new AppDataToken("jwt-token", 1790000000L));
+        when(aiAppPreviewService.issueTicket(5L, USER_ID)).thenReturn("0123456789abcdef0123456789abcdef");
+        when(aiAppAssistantService.prepare(eq(bound), eq(USER_ID), any(), eq(true)))
+                .thenReturn(new AiAppAssistantService.AssistantContext(
+                        5L, 77L, "考勤系统 · 应用助手", "打卡用", "\uD83D\uDCCB", 900L, "app_runtime_preview"));
+
+        AiAppOpenResult result = service.openApp(5L, USER_ID);
+
+        assertNotNull(result.assistant());
+        assertEquals(77L, result.assistant().agentId());
+        assertEquals(900L, result.assistant().projectId());
+        assertEquals("app_runtime_preview", result.assistant().sessionType());
+    }
+
+    /** 助手是增强能力:解析失败只让浮窗不出现,不能连「打开应用」一起失败。 */
+    @Test
+    void openAppStaysUsableWhenAssistantResolutionFails()
+    {
+        AiApp bound = app(5L);
+        bound.setOwnerUserId(USER_ID);
+        bound.setRuntimeAgentId(77L);
+        when(appMapper.selectAiAppById(5L)).thenReturn(bound);
+        when(appDataService.mintToken(5L, USER_ID, null)).thenReturn(new AppDataToken("jwt-token", 1790000000L));
+        when(aiAppPreviewService.issueTicket(5L, USER_ID)).thenReturn("0123456789abcdef0123456789abcdef");
+        when(aiAppAssistantService.prepare(any(), anyLong(), any(), anyBoolean()))
+                .thenThrow(new ServiceException("应用助手关联异常: appId=5"));
+
+        AiAppOpenResult result = service.openApp(5L, USER_ID);
+
+        assertNull(result.assistant());
+        assertEquals("jwt-token", result.appToken());
     }
 
     @Test

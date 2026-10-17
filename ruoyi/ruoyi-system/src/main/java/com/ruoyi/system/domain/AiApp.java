@@ -47,6 +47,14 @@ public class AiApp extends BaseEntity
     /** 创建时模版版本(快照) */
     private String templateVersion;
 
+    /**
+     * 应用内助手智能体ID(ai_agent.agent_id,{@code agent_type='app_runtime'})。
+     *
+     * <p>一个应用一个助手,新建应用时同事务创建并写回;存量应用为 null,打开时不挂助手。
+     * 库上有唯一索引 {@code uk_ai_app_runtime_agent},保证一个助手不会被两个应用共用。
+     */
+    private Long runtimeAgentId;
+
     /** 删除标志(0存在 2删除) */
     private String delFlag;
 
@@ -146,6 +154,16 @@ public class AiApp extends BaseEntity
         this.templateVersion = templateVersion;
     }
 
+    public Long getRuntimeAgentId()
+    {
+        return runtimeAgentId;
+    }
+
+    public void setRuntimeAgentId(Long runtimeAgentId)
+    {
+        this.runtimeAgentId = runtimeAgentId;
+    }
+
     public String getDelFlag()
     {
         return delFlag;
@@ -179,6 +197,7 @@ public class AiApp extends BaseEntity
             .append("templateId", getTemplateId())
             .append("templateCode", getTemplateCode())
             .append("templateVersion", getTemplateVersion())
+            .append("runtimeAgentId", getRuntimeAgentId())
             .append("createBy", getCreateBy())
             .append("createTime", getCreateTime())
             .append("updateBy", getUpdateBy())

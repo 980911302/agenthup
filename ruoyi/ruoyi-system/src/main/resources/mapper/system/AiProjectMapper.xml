@@ -9,6 +9,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="projectName"  column="project_name"   />
         <result property="description"  column="description"    />
         <result property="userId"       column="user_id"        />
+        <result property="projectType"  column="project_type"   />
         <result property="sessionCount" column="session_count"  />
         <result property="createBy"     column="create_by"      />
         <result property="createTime"   column="create_time"    />
@@ -18,7 +19,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </resultMap>
 
     <sql id="selectAiProjectVo">
-        select p.project_id, p.project_name, p.description, p.user_id,
+        select p.project_id, p.project_name, p.description, p.user_id, p.project_type,
                p.create_by, p.create_time, p.update_by, p.update_time, p.remark,
                (select count(1) from ai_chat_session s
                  where s.project_id = p.project_id and s.del_flag = '0') as session_count
@@ -40,6 +41,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="projectName != null and projectName != ''">
                 AND p.project_name like concat('%', #{projectName}, '%')
             </if>
+            <!-- 用户面向的项目列表(/ai/project/list)传 true:应用运行空间是内部容器,
+                 出现在这里会让用户看到每个应用凭空多出一个项目。
+                 SessionAccessGuard 走的 selectAiProjectById 刻意不过滤。 -->
+            <if test="excludeRuntimeProject != null and excludeRuntimeProject">
+                AND coalesce(p.project_type, 'normal') != 'application_runtime'
+            </if>
         </where>
         order by p.create_time desc
     </select>
@@ -50,6 +57,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="projectName != null and projectName != ''">project_name,</if>
             <if test="description != null">description,</if>
             <if test="userId != null">user_id,</if>
+            <if test="projectType != null and projectType != ''">project_type,</if>
             <if test="createBy != null and createBy != ''">create_by,</if>
             <if test="createTime != null">create_time,</if>
             <if test="remark != null">remark,</if>
@@ -58,6 +66,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="projectName != null and projectName != ''">#{projectName},</if>
             <if test="description != null">#{description},</if>
             <if test="userId != null">#{userId},</if>
+            <if test="projectType != null and projectType != ''">#{projectType},</if>
             <if test="createBy != null and createBy != ''">#{createBy},</if>
             <if test="createTime != null">#{createTime},</if>
             <if test="remark != null">#{remark},</if>

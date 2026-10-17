@@ -27,6 +27,19 @@ public class AiProject extends BaseEntity
     /** 归属用户ID(关联sys_user) */
     private Long userId;
 
+    /**
+     * 用途:{@code normal} 普通项目(默认)/{@code application_runtime} 应用运行空间。
+     *
+     * <p>应用内助手按使用者隔离,每个 (应用, 使用者) 对应一个运行项目。它是内部容器,
+     * 不能出现在用户的「项目」列表里 —— 否则用户会看到每个应用凭空多出一个项目。
+     * 排除由 {@code selectAiProjectList} 保证;{@code selectAiProjectById} 刻意不过滤
+     * ({@code SessionAccessGuard} 靠它做归属校验)。
+     */
+    private String projectType;
+
+    /** 是否排除应用运行空间(查询条件,非表字段);用户面向的项目列表传 true。 */
+    private Boolean excludeRuntimeProject;
+
     /** 项目下会话数(关联查询,非数据库列) */
     private Integer sessionCount;
 
@@ -38,6 +51,10 @@ public class AiProject extends BaseEntity
     public void setDescription(String description) { this.description = description; }
     public Long getUserId() { return userId; }
     public void setUserId(Long userId) { this.userId = userId; }
+    public String getProjectType() { return projectType; }
+    public void setProjectType(String projectType) { this.projectType = projectType; }
+    public Boolean getExcludeRuntimeProject() { return excludeRuntimeProject; }
+    public void setExcludeRuntimeProject(Boolean excludeRuntimeProject) { this.excludeRuntimeProject = excludeRuntimeProject; }
     public Integer getSessionCount() { return sessionCount; }
     public void setSessionCount(Integer sessionCount) { this.sessionCount = sessionCount; }
 
@@ -48,6 +65,7 @@ public class AiProject extends BaseEntity
             .append("projectName", getProjectName())
             .append("description", getDescription())
             .append("userId", getUserId())
+            .append("projectType", getProjectType())
             .append("createBy", getCreateBy())
             .append("createTime", getCreateTime())
             .append("updateBy", getUpdateBy())

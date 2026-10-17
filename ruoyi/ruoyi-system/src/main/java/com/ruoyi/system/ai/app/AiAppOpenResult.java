@@ -13,6 +13,7 @@ package com.ruoyi.system.ai.app;
  * @param profile    schema 名({@code app_{appId}})
  * @param expiresAt  数据令牌过期时间(epoch 秒)
  * @param entryPath  预览入口路径(相对前端 API 前缀,如 {@code /ai/app/preview/{ticket}/index.html})
+ * @param assistant  应用内助手上下文;null = 该应用没有助手或助手已停用,宿主不挂浮窗
  */
 public record AiAppOpenResult(
         Long appId,
@@ -21,6 +22,30 @@ public record AiAppOpenResult(
         String apiBase,
         String profile,
         long expiresAt,
-        String entryPath)
+        String entryPath,
+        Assistant assistant)
 {
+    /**
+     * 应用内助手。
+     *
+     * <p>{@code projectId} 是**该使用者**在这个应用下的运行项目:会话、历史、工作区
+     * 都挂它,所以不同使用者互不可见。{@code sessionType} 区分预览({@code app_runtime_preview})
+     * 与正式({@code app_runtime}),两者的历史不混在一起。
+     *
+     * @param agentId     助手智能体ID
+     * @param agentName   助手名
+     * @param description 助手描述
+     * @param icon        助手图标
+     * @param projectId   运行项目ID
+     * @param sessionType 运行会话类型
+     */
+    public record Assistant(
+            Long agentId,
+            String agentName,
+            String description,
+            String icon,
+            Long projectId,
+            String sessionType)
+    {
+    }
 }

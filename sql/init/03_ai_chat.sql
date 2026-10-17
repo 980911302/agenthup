@@ -45,6 +45,7 @@ create table ai_project (
   project_name  varchar(100)   not null                comment '项目名称',
   description   varchar(500)   default null            comment '项目描述',
   user_id       bigint(20)     default null            comment '归属用户ID(关联sys_user)',
+  project_type  varchar(20)    not null default 'normal' comment '用途(normal普通 application_runtime应用运行空间)',
   create_by     varchar(64)    default ''              comment '创建者',
   create_time   datetime                               comment '创建时间',
   update_by     varchar(64)    default ''              comment '更新者',

@@ -36,11 +36,16 @@ public class AiProjectController extends BaseController
 
     /**
      * 查询当前用户的项目列表(带 session_count,按 create_time 倒序)
+     *
+     * <p>刻意排除应用运行空间({@code project_type='application_runtime'}):
+     * 那是应用内助手为每个使用者自动建的内部容器,出现在这里会让用户看到
+     * 「每个应用凭空多出一个项目」。详情接口不过滤 —— 归属校验要用。
      */
     @GetMapping("/list")
     public TableDataInfo list(AiProject aiProject)
     {
         aiProject.setUserId(getUserId());
+        aiProject.setExcludeRuntimeProject(true);
         startPage();
         List<AiProject> list = aiProjectService.selectAiProjectList(aiProject);
         return getDataTable(list);

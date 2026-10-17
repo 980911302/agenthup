@@ -24,6 +24,7 @@ create table ai_app (
   template_id      bigint(20)   default null            comment '创建时使用的模版ID(快照)',
   template_code    varchar(100) default null            comment '创建时模版编码(快照)',
   template_version varchar(50)  default null            comment '创建时模版版本(快照)',
+  runtime_agent_id bigint(20)   default null            comment '应用内助手智能体ID(ai_agent.agent_id,agent_type=app_runtime)',
   create_by        varchar(64)  default ''              comment '创建者',
   create_time      datetime                             comment '创建时间',
   update_by        varchar(64)  default ''              comment '更新者',
@@ -33,8 +34,29 @@ create table ai_app (
   primary key (app_id),
   unique key uk_ai_app_session (session_id),
   unique key uk_ai_app_project (project_id),
+  unique key uk_ai_app_runtime_agent (runtime_agent_id),
   key idx_ai_app_owner (owner_user_id)
 ) engine=innodb auto_increment=100 comment = '应用表(生成软件的实体,一个会话/项目至多一个)';
+
+-- 1b. 应用运行空间(每个使用者在一个应用下有一个独立运行项目)
+--
+-- 应用内助手要按使用者隔离会话/历史/工作区,所以 (app_id, user_id) 唯一映射到一个
+-- 运行项目(ai_project.project_type='application_runtime')。存量应用不回填。
+drop table if exists ai_app_runtime;
+create table ai_app_runtime (
+  id           bigint(20)   not null auto_increment comment '主键',
+  app_id       bigint(20)   not null                comment '应用ID(ai_app.app_id)',
+  user_id      bigint(20)   not null                comment '使用者ID(sys_user.user_id)',
+  project_id   bigint(20)   not null                comment '该使用者在该应用下的运行项目ID(ai_project.project_id)',
+  create_by    varchar(64)  default ''              comment '创建者',
+  create_time  datetime                             comment '创建时间',
+  update_by    varchar(64)  default ''              comment '更新者',
+  update_time  datetime                             comment '更新时间',
+  primary key (id),
+  unique key uk_ai_app_runtime (app_id, user_id),
+  unique key uk_ai_app_runtime_project (project_id),
+  key idx_ai_app_runtime_user (user_id)
+) engine=innodb comment = '应用运行空间(每个使用者在一个应用下有一个独立运行项目)';
 
 -- 2. 「我的应用」菜单与权限(挂在 2100「应用」下,仅授权管理员角色;可重复执行)
 DELETE FROM sys_role_menu WHERE menu_id IN (2160, 2161);

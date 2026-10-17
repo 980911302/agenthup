@@ -21,7 +21,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.system.ai.app.AiAppAssistantService;
 import com.ruoyi.system.ai.app.AiAppOpenResult;
+import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.system.ai.app.AiAppPreviewService;
 import com.ruoyi.system.ai.appdata.AppDataProperties;
 import com.ruoyi.system.ai.appdata.AppDataService;
@@ -103,6 +105,9 @@ public class AiAppServiceImpl implements IAiAppService
 
     @Autowired
     private AiToolProperties aiToolProperties;
+
+    @Autowired
+    private AiAppAssistantService aiAppAssistantService;
 
     public AiAppServiceImpl()
     {
@@ -206,9 +211,47 @@ public class AiAppServiceImpl implements IAiAppService
         }
         AppDataToken token = appDataService.mintToken(app.getAppId(), userId, null);
         String ticket = aiAppPreviewService.issueTicket(app.getAppId(), userId);
+        // 应用内助手:预览态(preview=true → sessionType=app_runtime_preview)。
+        // 目前 openApp 只有应用归属人能调,所以助手只对归属人出现 —— 与
+        // 「拿不到令牌就没有助手」的口径一致:发布到公网域名的匿名访客不会走到这里。
+        AiAppOpenResult.Assistant assistant = null;
+        try
+        {
+            AiAppAssistantService.AssistantContext ctx =
+                    aiAppAssistantService.prepare(app, userId, currentUsername(app), true);
+            if (ctx != null)
+            {
+                assistant = new AiAppOpenResult.Assistant(ctx.agentId(), ctx.agentName(),
+                        ctx.description(), ctx.icon(), ctx.projectId(), ctx.sessionType());
+            }
+        }
+        catch (RuntimeException e)
+        {
+            // 助手是增强能力:关联异常不该让「打开应用」整体失败
+            log.warn("解析应用助手失败,本次不挂助手: appId={} cause={}", app.getAppId(), e.getMessage());
+        }
         return new AiAppOpenResult(app.getAppId(), app.getAppName(), token.token(),
                 appDataProperties.getPublicUrl(), AppDataService.schemaName(app.getAppId()),
-                token.expiresAtEpochSeconds(), "/ai/app/preview/" + ticket + "/index.html");
+                token.expiresAtEpochSeconds(), "/ai/app/preview/" + ticket + "/index.html",
+                assistant);
+    }
+
+    /** 当前登录用户名;非 Web 上下文(如单测)退化成应用的创建者。 */
+    private String currentUsername(AiApp app)
+    {
+        try
+        {
+            String name = SecurityUtils.getUsername();
+            if (StringUtils.isNotEmpty(name))
+            {
+                return name;
+            }
+        }
+        catch (Exception ignored)
+        {
+            // 无登录态,走下面的兜底
+        }
+        return app.getCreateBy();
     }
 
     // ==================== 内部 ====================
@@ -254,11 +297,33 @@ public class AiAppServiceImpl implements IAiAppService
             // 数据空间先就绪:否则随后的建表工具立刻不可用
             appDataService.provision(app.getAppId());
             installTemplate(packageBytes, session, app);
+            // 应用内助手:一个应用一个,随应用一起诞生。失败不阻断应用本身 ——
+            // 助手是增强能力,不该让「应用建不出来」;用户可在之后重新触发。
+            try
+            {
+                aiAppAssistantService.ensureAgent(app, session.getSessionId(),
+                        session.getUserId(), username);
+            }
+            catch (RuntimeException e)
+            {
+                log.warn("应用助手创建失败(应用本身可用,不阻断): appId={} cause={}",
+                        app.getAppId(), e.getMessage());
+            }
         }
         catch (RuntimeException e)
         {
             // 应用从未对外生效:物理删行释放唯一键;磁盘上的 app/ 目录留下无害,
-            // 重试时按「已有 index.html 不覆盖」跳过解包并补写配置
+            // 重试时按「已有 index.html 不覆盖」跳过解包并补写配置。
+            // 助手可能已建成(它自带事务),这里一并清掉,避免留下孤儿智能体。
+            try
+            {
+                aiAppAssistantService.removeForDeletedApp(app);
+            }
+            catch (RuntimeException cleanupError)
+            {
+                log.warn("回滚应用助手失败,可能残留孤儿助手: appId={} cause={}",
+                        app.getAppId(), cleanupError.getMessage());
+            }
             aiAppMapper.deletePhysicalById(app.getAppId());
             log.warn("应用创建失败已回滚: appId={} sessionId={} cause={}",
                     app.getAppId(), session.getSessionId(), e.getMessage());
