@@ -14,6 +14,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="theme"            column="theme"             />
         <result property="loadLocalDoc"     column="load_local_doc"    />
         <result property="isPublic"         column="is_public"         />
+        <result property="agentType"        column="agent_type"        />
         <result property="modelCode"        column="model_code"        />
         <result property="imageModelCode"   column="image_model_code"  />
         <result property="videoModelCode"   column="video_model_code"  />
@@ -44,7 +45,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <sql id="selectAiAgentVo">
         select a.agent_id, a.agent_code, a.agent_name, a.agent_desc, a.agent_role,
                a.icon, a.theme,
-               a.load_local_doc, a.is_public, a.model_code, a.image_model_code, a.video_model_code, a.tts_model_code, a.sort, a.status, a.del_flag,
+               a.load_local_doc, a.is_public, a.agent_type, a.model_code, a.image_model_code, a.video_model_code, a.tts_model_code, a.sort, a.status, a.del_flag,
                a.create_by, a.create_time, a.update_by, a.update_time, a.remark,
                m.display_name as model_display_name,
                (select count(1) from ai_agent_skill s where s.agent_id = a.agent_id) as skill_count,
@@ -79,6 +80,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             </if>
             <!-- 私有智能体仅创建者可见；无登录态时也不能退化为全量查询。 -->
             AND (coalesce(a.is_public, '0') = '1' OR a.create_by = #{accessUserName})
+            <!-- 这是「面向用户」的列表:app_runtime(应用内助手)是应用页面的内部助手,
+                 不能出现在任何用户选单里。空值按 normal 处理,存量行不受影响。
+                 注意 selectAiAgentById 刻意不做这个过滤 —— 装配缓存靠它取行。 -->
+            AND coalesce(a.agent_type, 'normal') != 'app_runtime'
         </where>
         order by a.sort asc, a.agent_id desc
     </select>
@@ -100,6 +105,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="status != null and status != ''">
                 AND a.status = #{status}
             </if>
+            <!-- 管理端分页列表(/ai/agent/list)不传这个标志,要能看到 app_runtime 才能运维;
+                 但 /ai/agent/listAll 喂的是用户面向的下拉(子智能体/聊天选单/任务),
+                 必须传 true 排除掉。详见 AiAgent.excludeAppRuntime 的注释。 -->
+            <if test="excludeAppRuntime != null and excludeAppRuntime">
+                AND coalesce(a.agent_type, 'normal') != 'app_runtime'
+            </if>
         </where>
         order by a.sort asc, a.agent_id desc
     </select>
@@ -115,6 +126,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="theme != null and theme != ''">theme,</if>
             <if test="loadLocalDoc != null and loadLocalDoc != ''">load_local_doc,</if>
             <if test="isPublic != null and isPublic != ''">is_public,</if>
+            <if test="agentType != null and agentType != ''">agent_type,</if>
             <if test="modelCode != null and modelCode != ''">model_code,</if>
             <if test="imageModelCode != null and imageModelCode != ''">image_model_code,</if>
             <if test="videoModelCode != null and videoModelCode != ''">video_model_code,</if>
@@ -134,6 +146,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="theme != null and theme != ''">#{theme},</if>
             <if test="loadLocalDoc != null and loadLocalDoc != ''">#{loadLocalDoc},</if>
             <if test="isPublic != null and isPublic != ''">#{isPublic},</if>
+            <if test="agentType != null and agentType != ''">#{agentType},</if>
             <if test="modelCode != null and modelCode != ''">#{modelCode},</if>
             <if test="imageModelCode != null and imageModelCode != ''">#{imageModelCode},</if>
             <if test="videoModelCode != null and videoModelCode != ''">#{videoModelCode},</if>
@@ -157,6 +170,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="theme != null">theme = #{theme},</if>
             <if test="loadLocalDoc != null and loadLocalDoc != ''">load_local_doc = #{loadLocalDoc},</if>
             <if test="isPublic != null and isPublic != ''">is_public = #{isPublic},</if>
+            <!-- 刻意用条件更新:管理端整单保存会带一堆 null 字段,这里 null 表示「不改」,
+                 避免把应用内助手的 app_runtime 冲成 normal(那会让它漏进用户选单)。 -->
+            <if test="agentType != null and agentType != ''">agent_type = #{agentType},</if>
             <if test="modelCode != null">model_code = #{modelCode},</if>
             <if test="imageModelCode != null">image_model_code = #{imageModelCode},</if>
             <if test="videoModelCode != null">video_model_code = #{videoModelCode},</if>
@@ -173,7 +189,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <!-- 含软删,不 join 计数(复活只需主键与 del_flag) -->
     <select id="selectAiAgentByCodeIncludeDeleted" parameterType="String" resultMap="AiAgentResult">
         select a.agent_id, a.agent_code, a.agent_name, a.agent_desc, a.agent_role,
-               a.icon, a.theme, a.load_local_doc, a.is_public, a.model_code, a.image_model_code, a.video_model_code, a.tts_model_code,
+               a.icon, a.theme, a.load_local_doc, a.is_public, a.agent_type, a.model_code, a.image_model_code, a.video_model_code, a.tts_model_code,
                a.sort, a.status, a.del_flag,
                a.create_by, a.create_time, a.update_by, a.update_time, a.remark
           from ai_agent a
@@ -193,6 +209,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
                theme = #{theme},
                load_local_doc = #{loadLocalDoc},
                is_public = coalesce(#{isPublic}, '0'),
+               <!-- 必须显式写:复活是一条「整行覆盖」的 UPDATE,漏掉这列会让一个曾为
+                    app_runtime 的 code 被重建为 normal 时悄悄继承 app_runtime。 -->
+               agent_type = coalesce(#{agentType}, 'normal'),
                model_code = #{modelCode},
                image_model_code = #{imageModelCode},
                video_model_code = #{videoModelCode},
@@ -266,6 +285,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         from ai_agent_child c
         left join ai_agent a on c.child_agent_id = a.agent_id and a.del_flag = '0'
         where c.parent_agent_id = #{agentId}
+          <!-- 排除应用内助手。注意必须写在 where 而不是 join 的 on 里:
+               这是 left join,写在 on 里只会让它 join 不上(名字变 null),行本身还在,
+               结果照样被装配成子 agent。也不能写成 `a.agent_id is not null`,
+               那会误伤「子 agent 已软删」的既有行为 —— 软删时 name 为 null 但仍要挂,
+               工厂会拿 agent_id 兜名字(见 AgentContextFactory.resolveSubAgents 的注释)。 -->
+          and (a.agent_id is null or coalesce(a.agent_type, 'normal') != 'app_runtime')
         order by c.sort asc
     </select>
 
@@ -278,6 +303,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 
     <delete id="deleteAgentChildByAgentId" parameterType="Long">
         delete from ai_agent_child where parent_agent_id = #{agentId}
+    </delete>
+
+    <!-- 用途改成 app_runtime 时清理「它作为别人子智能体」的绑定(快照表,不随类型自动消失) -->
+    <delete id="deleteAgentChildByChildId" parameterType="Long">
+        delete from ai_agent_child where child_agent_id = #{childAgentId}
     </delete>
 
 </mapper>

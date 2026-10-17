@@ -10,6 +10,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.bizcode.BizCodeGenerator;
 import com.ruoyi.system.ai.AiConfigChangedEvent;
 import com.ruoyi.system.ai.agent.AiAgentAccessPolicy;
+import com.ruoyi.system.ai.agent.AiAgentTypes;
 import com.ruoyi.system.domain.AiAgent;
 import com.ruoyi.system.domain.AiAgentChild;
 import com.ruoyi.system.mapper.AiAgentMapper;
@@ -91,6 +92,9 @@ public class AiAgentServiceImpl implements IAiAgentService
     public int insertAiAgent(AiAgent aiAgent)
     {
         aiAgent.setIsPublic(normalizeIsPublic(aiAgent.getIsPublic()));
+        // 白名单三值,非法/空一律回落 normal —— 与 normalizeIsPublic 同口径。
+        // 这样 DB 的 not null default 'normal' 之外还有一道应用层保险。
+        aiAgent.setAgentType(AiAgentTypes.normalize(aiAgent.getAgentType()));
         if (aiAgent.getAgentCode() == null || aiAgent.getAgentCode().isEmpty())
         {
             aiAgent.setAgentCode(bizCodeGenerator.next("AGT"));
@@ -129,6 +133,28 @@ public class AiAgentServiceImpl implements IAiAgentService
         if (aiAgent.getIsPublic() != null)
         {
             aiAgent.setIsPublic(normalizeIsPublic(aiAgent.getIsPublic()));
+        }
+        // 用途:null 表示「不改」(管理端整单保存会带一堆 null),非空才规范化写回
+        if (aiAgent.getAgentType() != null)
+        {
+            aiAgent.setAgentType(AiAgentTypes.normalize(aiAgent.getAgentType()));
+            // 用途改成应用内助手时,必须清掉「它作为别人子智能体」的历史绑定 ——
+            // ai_agent_child 是无外键的快照表,不随类型变化消失,否则它会继续被装配成
+            // 别人的子 agent(内部能力泄漏成通用能力)。见 AiAgentAccessPolicy.canBeSubAgent。
+            if (AiAgentTypes.isAppRuntime(aiAgent.getAgentType()))
+            {
+                AiAgent current = aiAgentMapper.selectAiAgentById(aiAgent.getAgentId());
+                if (current != null && !AiAgentTypes.isAppRuntime(current.getAgentType()))
+                {
+                    int cleaned = aiAgentMapper.deleteAgentChildByChildId(aiAgent.getAgentId());
+                    if (cleaned > 0)
+                    {
+                        org.slf4j.LoggerFactory.getLogger(AiAgentServiceImpl.class).info(
+                                "智能体用途改为 app_runtime,已清理 {} 条子智能体绑定: agentId={}",
+                                cleaned, aiAgent.getAgentId());
+                    }
+                }
+            }
         }
         // 先删旧关联,再插新关联
         Long agentId = aiAgent.getAgentId();

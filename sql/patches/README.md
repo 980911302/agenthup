@@ -23,9 +23,9 @@ ai_llm_call_cache_tokens;05:ai_mcp_tool、ai_tool_policy、ai_remark、fix_ai_to
 kb_index_policy_v1、kb_chunk_v2、kb_graph_index_previous;14:ai_menu_regroup;
 15:ai_user_file_menu;16:oauth_keycloak)。老环境对照该表补齐缺口即可。
 
-## 二、init 之外的增量补丁(42 个,按域分组)
+## 二、init 之外的增量补丁(43 个,按域分组)
 
-- **agent**:`ai_agent_public.sql`、`ai_agent_tts_model.sql`、`ai_agent_video_model.sql`
+- **agent**:`ai_agent_public.sql`、`ai_agent_type.sql`、`ai_agent_tts_model.sql`、`ai_agent_video_model.sql`
 - **chat**:`ai_chat_message_tool_calls.sql`、`ai_chat_message_tokens_reestimate.sql`、
   `ai_chat_run_state_v2.sql`、`ai_chat_run_step_message_id.sql`、`ai_chat_run_step_output_data_path.sql`、
   `ai_chat_run_timestamp_backfill.sql`、`ai_chat_session_client.sql`、`ai_chat_special_event.sql`、

@@ -57,4 +57,13 @@ public interface AiAgentMapper
     public int batchInsertAgentChild(@Param("list") List<AiAgentChild> list);
 
     public int deleteAgentChildByAgentId(Long agentId);
+
+    /**
+     * 物理删除「该智能体作为别人的子智能体」的全部绑定。
+     *
+     * <p>用途变成 {@code app_runtime} 时必须调用:{@code ai_agent_child} 是没有外键的
+     * **快照表**,历史绑定行不会随类型变化消失。不清就会残留成可装配的子 agent
+     * (拦列表会被历史行绕过,只有装配期那道兜底能挡住,属于两层都要防)。
+     */
+    public int deleteAgentChildByChildId(@Param("childAgentId") Long childAgentId);
 }

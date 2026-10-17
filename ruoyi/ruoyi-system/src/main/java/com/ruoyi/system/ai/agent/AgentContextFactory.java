@@ -546,6 +546,15 @@ public class AgentContextFactory
                     {
                         return;
                     }
+                    // 应用内助手不接受被挂载:它是某个应用的私有执行体,挂到别的智能体下
+                    // 等于把内部能力泄漏成通用能力。SQL(selectChildAgentsByAgentId)已过滤过一次,
+                    // 这里是第二道兜底 —— ai_agent_child 是无外键的快照表,历史绑定行可能残留,
+                    // 而 SQL 只按「当前类型」过滤。
+                    // 注意:子 agent 被软删时 agent() 返回 null,此时不能丢弃(上面那行的既有行为要保留)。
+                    if (AiAgentAccessPolicy.isAppRuntime(assemblyCache.agent(c.getChildAgentId())))
+                    {
+                        return;
+                    }
                     list.add(new SubAgentToolCallback(c, this, sessionId, depth,
                             parentAgentId, aiChatSessionService, recorder, eventSink, ownerCode,
                             aiLlmCallMapper, tokenEstimator, operator, cacheUsageProbe, budgetRegistry,

@@ -1,6 +1,6 @@
 -- ============================================================================
 -- 01_ai_agent.sql — 智能体域初始化
--- 合并了 ai_agent_appearance.sql(icon/theme)、ai_agent_image_model.sql、ai_agent_video_model.sql、ai_agent_public.sql(注:原 kb_phase1.sql 的 ai_agent_kb 关联已废弃删除,知识库选择下沉到会话级 ai_chat_session_kb)
+-- 合并了 ai_agent_appearance.sql(icon/theme)、ai_agent_image_model.sql、ai_agent_video_model.sql、ai_agent_public.sql、ai_agent_type.sql(注:原 kb_phase1.sql 的 ai_agent_kb 关联已废弃删除,知识库选择下沉到会话级 ai_chat_session_kb)
 -- ============================================================================
 
 -- 1. 智能体主表
@@ -15,6 +15,7 @@ create table ai_agent (
   agent_role          longtext      default null             comment '智能体角色/系统提示词',
   load_local_doc      char(1)       default '0'              comment '是否加载本地agents.md(0否 1是)',
   is_public           char(1)       default '0'              comment '是否公共智能体(0否 1是)',
+  agent_type          varchar(20)   not null default 'normal' comment '用途(normal普通 app_builder应用搭建 app_runtime应用内助手)',
   model_code          varchar(100)  default null             comment '绑定对话模型(关联ai_model.model_code)',
   image_model_code    varchar(100)  default null             comment '绑定生图模型编码(关联ai_model.model_code,modelType=IMAGE)',
   video_model_code    varchar(100)  default null             comment '绑定视频模型编码(关联ai_model.model_code,modelType=VIDEO)',

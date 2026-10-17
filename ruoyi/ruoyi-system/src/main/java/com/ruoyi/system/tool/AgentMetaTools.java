@@ -17,6 +17,8 @@ import com.ruoyi.system.domain.AiAgentChild;
 import com.ruoyi.system.domain.AiModel;
 import com.ruoyi.system.domain.AiSkill;
 import com.ruoyi.system.domain.AiTool;
+import com.ruoyi.system.ai.agent.AiAgentAccessPolicy;
+import com.ruoyi.system.ai.agent.AiAgentTypes;
 import com.ruoyi.system.mapper.AiAgentMapper;
 import com.ruoyi.system.mapper.AiModelMapper;
 import com.ruoyi.system.mapper.AiSkillMapper;
@@ -273,6 +275,9 @@ public class AgentMetaTools
                 agent.setTheme(theme.trim());
             }
             agent.setStatus("0");
+            // 模型自助创建的智能体一律是普通用途。app_builder / app_runtime 由应用流程
+            // 写入,不能从这个入口造出来(否则内部助手会漏进用户选单)。
+            agent.setAgentType(AiAgentTypes.NORMAL);
             // createBy 记真实操作者,后续 update/delete 据此校验归属权限
             // 取不到操作者身份时(非登录上下文)退化成 "agent",标识为程序创建
             String operator = OperatorContext.getUsername();
@@ -297,13 +302,26 @@ public class AgentMetaTools
             if (childIdArr != null)
             {
                 List<AiAgentChild> children = new ArrayList<>();
+                List<Long> rejected = new ArrayList<>();
                 int sort = 1;
                 for (Long childId : childIdArr)
                 {
+                    // 应用内助手是某个应用的私有执行体,不能被挂成通用子智能体 ——
+                    // 挂上去等于把内部能力泄漏成通用能力。这是写侧第一道,
+                    // SQL(selectChildAgentsByAgentId)与装配期(resolveSubAgents)各有兜底。
+                    if (AiAgentAccessPolicy.isAppRuntime(aiAgentService.selectAiAgentById(childId)))
+                    {
+                        rejected.add(childId);
+                        continue;
+                    }
                     AiAgentChild child = new AiAgentChild();
                     child.setChildAgentId(childId);
                     child.setSort(sort++);
                     children.add(child);
+                }
+                if (!rejected.isEmpty())
+                {
+                    return "创建失败: 智能体 " + rejected + " 是应用内助手,不能作为子智能体挂载";
                 }
                 agent.setChildAgents(children);
             }
@@ -431,13 +449,24 @@ public class AgentMetaTools
                 if (childIdArr != null)
                 {
                     List<AiAgentChild> children = new ArrayList<>();
+                    List<Long> rejected = new ArrayList<>();
                     int sort = 1;
                     for (Long childId : childIdArr)
                     {
+                        // 同 createAgent:应用内助手不能被挂成子智能体
+                        if (AiAgentAccessPolicy.isAppRuntime(aiAgentService.selectAiAgentById(childId)))
+                        {
+                            rejected.add(childId);
+                            continue;
+                        }
                         AiAgentChild child = new AiAgentChild();
                         child.setChildAgentId(childId);
                         child.setSort(sort++);
                         children.add(child);
+                    }
+                    if (!rejected.isEmpty())
+                    {
+                        return "修改失败: 智能体 " + rejected + " 是应用内助手,不能作为子智能体挂载";
                     }
                     agent.setChildAgents(children);
                 }

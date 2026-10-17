@@ -37,6 +37,16 @@ public class AiAgent extends BaseEntity
     /** 是否公共智能体(0否 1是) */
     private String isPublic;
 
+    /**
+     * 用途标记:{@code normal} 普通(默认)/{@code app_builder} 应用搭建/{@code app_runtime} 应用内助手。
+     *
+     * <p>与 {@link #isPublic} 是**正交**的两件事:isPublic 管「谁能看见」,
+     * agentType 管「它是什么用途」。{@code app_runtime} 是应用页面的内部助手,
+     * 必须从用户选单、子智能体候选、listAvailableAgents 里排除,
+     * 但**按 id 取行不能排除**(装配缓存要用)。空值按 {@code normal} 处理。
+     */
+    private String agentType;
+
     /** 绑定模型编码(关联ai_model.model_code) */
     private String modelCode;
 
@@ -60,6 +70,16 @@ public class AiAgent extends BaseEntity
 
     /** 列表访问范围：当前登录用户名（查询条件，非表字段） */
     private String accessUserName;
+
+    /**
+     * 是否排除应用内助手（查询条件，非表字段）。
+     *
+     * <p>给「面向用户的下拉候选池」用 —— 子智能体下拉、聊天页选单、任务执行智能体下拉
+     * 都走同一个管理端 SQL，唯独这些场景不能出现 app_runtime，而管理端分页列表
+     * （{@code /ai/agent/list}）必须保留可见才能运维。
+     * 传 true 时 SQL 追加 {@code agent_type <> 'app_runtime'}。
+     */
+    private Boolean excludeAppRuntime;
 
     // ---- 关联字段(非数据库列,用于新增/修改/详情) ----
     /** 关联技能ID列表 */
@@ -214,6 +234,16 @@ public class AiAgent extends BaseEntity
         this.isPublic = isPublic;
     }
 
+    public String getAgentType()
+    {
+        return agentType;
+    }
+
+    public void setAgentType(String agentType)
+    {
+        this.agentType = agentType;
+    }
+
     public String getModelCode()
     {
         return modelCode;
@@ -293,6 +323,16 @@ public class AiAgent extends BaseEntity
         this.accessUserName = accessUserName;
     }
 
+    public Boolean getExcludeAppRuntime()
+    {
+        return excludeAppRuntime;
+    }
+
+    public void setExcludeAppRuntime(Boolean excludeAppRuntime)
+    {
+        this.excludeAppRuntime = excludeAppRuntime;
+    }
+
 
     public Long[] getSkillIds()
     {
@@ -344,6 +384,7 @@ public class AiAgent extends BaseEntity
             .append("agentRole", getAgentRole())
             .append("loadLocalDoc", getLoadLocalDoc())
             .append("isPublic", getIsPublic())
+            .append("agentType", getAgentType())
             .append("modelCode", getModelCode())
             .append("imageModelCode", getImageModelCode())
             .append("videoModelCode", getVideoModelCode())

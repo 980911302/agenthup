@@ -49,6 +49,12 @@ public class AiAgentController extends BaseController
 
     /**
      * 后台管理端查询全部正常状态的智能体(下拉选择用,不分页)。
+     *
+     * <p><b>刻意排除应用内助手</b>:这个接口虽然挂在管理端路径下,但实际喂的是
+     * 「用户面向的下拉池」—— 智能体表单的子智能体选择、ruoyi-ui 聊天页选单、
+     * 定时任务的执行智能体下拉都调它。app_runtime 是应用页面的内部助手,
+     * 出现在这里等于把内部能力当通用能力暴露。
+     * 管理端分页列表 {@code /ai/agent/list} 不排除,运维要能看到才能停用/改配置。
      */
     @GetMapping("/listAll")
     @PreAuthorize("@ss.hasPermi('ai:agent:list')")
@@ -56,6 +62,7 @@ public class AiAgentController extends BaseController
     {
         AiAgent query = new AiAgent();
         query.setStatus("0");
+        query.setExcludeAppRuntime(true);
         return success(aiAgentService.selectAiAgentListForManagement(query));
     }
 
