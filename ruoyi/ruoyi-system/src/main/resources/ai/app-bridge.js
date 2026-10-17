@@ -268,6 +268,126 @@
     }
   }
 
+  /* ==========================================================================
+     截图:浏览器没有「页面截自己」的 API,只能把 DOM 重画成图。
+     做法是把可见区域克隆出来、把计算样式内联进去,包成 SVG foreignObject,
+     画到 canvas 再导出 PNG —— 这条路和 baize 一致(它的截图桥也是注入脚本出图)。
+
+     已知失真,不打算掩盖:
+       - 图片(<img>/背景图)在 data URL 文档里取不到,替换成浅灰占位,避免整张失败;
+       - web font 不会加载,回退到系统字体;
+       - 阴影/渐变/backdrop-filter 这类可能不准。
+     所以失败或失真时给的是「改用 readCurrentApp」的明确建议,而不是让模型反复重试。
+     ========================================================================== */
+  var STYLE_PROPS = ['display', 'position', 'top', 'right', 'bottom', 'left', 'float', 'box-sizing',
+    'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'margin', 'padding',
+    'border', 'border-radius', 'background-color', 'box-shadow',
+    'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height',
+    'text-align', 'text-decoration', 'text-overflow', 'white-space', 'vertical-align',
+    'overflow', 'opacity', 'visibility', 'z-index', 'transform',
+    'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap',
+    'grid-template-columns', 'grid-template-rows', 'grid-column', 'grid-row']
+
+  /** 把计算样式内联到克隆节点上,并同步表单当前值(input.value 不在 HTML 属性里)。 */
+  function inlineStyles(src, dst, depth) {
+    if (!src || !dst || depth > 60) return
+    if (src.nodeType === 1 && dst.nodeType === 1) {
+      var tag = src.tagName
+      if (tag === 'SCRIPT' || tag === 'NOSCRIPT' || tag === 'LINK' || tag === 'META') {
+        dst.parentNode && dst.parentNode.removeChild(dst)
+        return
+      }
+      var cs = window.getComputedStyle(src)
+      var css = ''
+      for (var i = 0; i < STYLE_PROPS.length; i++) {
+        var v = cs.getPropertyValue(STYLE_PROPS[i])
+        if (v) css += STYLE_PROPS[i] + ':' + v + ';'
+      }
+      if (tag === 'IMG') {
+        // 图在 data URL 文档里加载不到,画个占位并保留尺寸,别让布局塌掉
+        css += 'background:' + (cs.getPropertyValue('background-color') || '#eef2f7') + ';'
+        dst.removeAttribute('src')
+      }
+      dst.setAttribute('style', css)
+      // 表单当前值
+      if (tag === 'INPUT') {
+        var itype = (src.getAttribute('type') || '').toLowerCase()
+        if (itype === 'checkbox' || itype === 'radio') {
+          if (src.checked) dst.setAttribute('checked', 'checked')
+          else dst.removeAttribute('checked')
+        } else if (itype !== 'file' && itype !== 'password') {
+          dst.setAttribute('value', src.value == null ? '' : String(src.value))
+        }
+      } else if (tag === 'TEXTAREA') {
+        dst.textContent = src.value == null ? '' : String(src.value)
+      } else if (tag === 'SELECT') {
+        for (var oi = 0; oi < dst.options.length && oi < src.options.length; oi++) {
+          if (src.options[oi].selected) dst.options[oi].setAttribute('selected', 'selected')
+          else dst.options[oi].removeAttribute('selected')
+        }
+      }
+    }
+    var sn = src.childNodes || []
+    var dn = dst.childNodes || []
+    // 删除节点会改变下标,所以倒着走
+    for (var k = Math.min(sn.length, dn.length) - 1; k >= 0; k--) {
+      inlineStyles(sn[k], dn[k], depth + 1)
+    }
+  }
+
+  /** 把可见区域渲染成 PNG(data URL)。失败给可执行建议,不给模型留空洞的错误。 */
+  function captureApp(args) {
+    args = args || {}
+    var w = Math.max(1, window.innerWidth || 0)
+    var h = Math.max(1, window.innerHeight || 0)
+    return new Promise(function (resolve, reject) {
+      var svg
+      try {
+        var clone = document.body.cloneNode(true)
+        // 用副本走一遍内联,原 DOM 不动
+        inlineStyles(document.body, clone, 0)
+        var inner = new XMLSerializer().serializeToString(clone)
+        var sx = window.scrollX || 0
+        var sy = window.scrollY || 0
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '">'
+          + '<foreignObject x="0" y="0" width="100%" height="100%">'
+          + '<div xmlns="http://www.w3.org/1999/xhtml" style="width:' + w + 'px;height:' + h
+          + 'px;overflow:hidden;position:relative;background:#ffffff;">'
+          + '<div style="position:absolute;left:' + (-sx) + 'px;top:' + (-sy)
+          + 'px;width:' + w + 'px;">' + inner + '</div></div></foreignObject></svg>'
+      } catch (e) {
+        reject(new Error('截图失败:页面结构无法序列化(' + ((e && e.message) || e)
+          + '),请改用 readCurrentApp 读取页面信息'))
+        return
+      }
+      var img = new Image()
+      img.onload = function () {
+        try {
+          var canvas = document.createElement('canvas')
+          canvas.width = w
+          canvas.height = h
+          var ctx = canvas.getContext('2d')
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(0, 0, w, h)
+          ctx.drawImage(img, 0, 0)
+          resolve({
+            dataUrl: canvas.toDataURL('image/png'),
+            width: w,
+            height: h,
+            filename: args.filename || ''
+          })
+        } catch (e) {
+          // 画布被跨域资源污染时 toDataURL 会抛;这条提示比「失败」有用
+          reject(new Error('截图失败:画布被跨域资源污染,请改用 readCurrentApp 读取页面信息'))
+        }
+      }
+      img.onerror = function () {
+        reject(new Error('截图失败:页面无法渲染为图片,请改用 readCurrentApp 读取页面信息'))
+      }
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+    })
+  }
+
   function operateApp(args) {
     args = args || {}
     var actions = Array.isArray(args.actions) ? args.actions : []
@@ -298,9 +418,14 @@
       else msg.error = payload
       ;(event.source || window.parent).postMessage(msg, '*')
     }
+    function settle(v) {
+      Promise.resolve(v).then(function (d) { reply(true, d) },
+        function (e) { reply(false, (e && e.message) || String(e)) })
+    }
     try {
       if (data.name === 'readCurrentApp') reply(true, readApp(data.args))
       else if (data.name === 'operateCurrentApp') reply(true, operateApp(data.args))
+      else if (data.name === 'captureCurrentApp') settle(captureApp(data.args))
       else reply(false, '页面桥不认识这个工具:' + data.name)
     } catch (e) {
       reply(false, (e && e.message) || String(e))

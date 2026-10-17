@@ -19,6 +19,15 @@
  * (见 src/lib/appPageBridge.js)。
  */
 import { callAppPage } from '../lib/appPageBridge'
+import { uploadWorkspaceFile } from '../api/workspace'
+
+/** data URL → File。截图本体不走 WebSocket,必须先落到会话工作区。 */
+async function dataUrlToFile(dataUrl, filename) {
+  const res = await fetch(dataUrl)
+  const blob = await res.blob()
+  const safe = String(filename || 'app-shot.png').replace(/[\\/:*?"<>|]/g, '_').slice(0, 100)
+  return new File([blob], safe.endsWith('.png') ? safe : safe + '.png', { type: 'image/png' })
+}
 
 export function registerAppPageTools(clientTools) {
   clientTools.defineClientTool({
@@ -84,4 +93,31 @@ export function registerAppPageTools(clientTools) {
       additionalProperties: false
     }
   }, async (args) => callAppPage('operateCurrentApp', args || {}))
+
+  clientTools.defineClientTool({
+    name: 'captureCurrentApp',
+    description: '截取使用者当前打开的应用页面可见区域,保留当前表单、滚动和交互状态。'
+      + '图片保存到发起调用的应用会话工作区,并交给支持图片的模型。无需构建;'
+      + '失败后不要反复重试,可改用 readCurrentApp 读取信息。',
+    parameters: {
+      type: 'object',
+      properties: {
+        filename: { type: 'string', maxLength: 100, description: '可选 PNG 文件名' }
+      },
+      additionalProperties: false
+    }
+  }, async (args, ctx) => {
+    const shot = await callAppPage('captureCurrentApp', args || {})
+    if (!shot?.dataUrl) throw new Error('截图失败:页面没有返回图片')
+    const file = await dataUrlToFile(shot.dataUrl, shot.filename)
+    // 图片本体不过 WebSocket:先落到会话工作区 outputs/,再把相对路径回传。
+    // 服务端 ChannelToolCallback 看到 workspacePath 会读回图片、送进下一轮视觉上下文。
+    const res = await uploadWorkspaceFile(ctx.sessionId, file, null, undefined, 'ai')
+    const item = res?.data
+    if (!item?.path) throw new Error('截图上传到工作区失败')
+    return {
+      text: '已截取当前页面 ' + shot.width + '×' + shot.height + ',图片已保存到工作区:' + item.path,
+      workspacePath: item.path
+    }
+  })
 }

@@ -52,12 +52,17 @@ public class AiAppAssistantService
     /**
      * 助手默认绑定的工具(按 tool_code 解析成 tool_id,B 端工具表里没有的跳过)。
      *
-     * <p>只给文件与命令这类「在运行工作区里干活」的工具 —— 页面读取/操作
-     * (readCurrentApp / operateCurrentApp)与业务方法(getAppMethods / callAppMethod)
+     * <ul>
+     *   <li>文件与命令:read / write / edit / grep / find / ls / bash —— 在运行工作区里干活;</li>
+     *   <li>{@code batch_search}:anysearch MCP 的联网搜索,查外部公开资料。
+     *       MCP 没装或被停用时会静默跳过,不影响建助手。</li>
+     * </ul>
+     *
+     * <p>页面读取/操作/截图(readCurrentApp / operateCurrentApp / captureCurrentApp)
      * 属于渠道工具,由前端宿主随会话声明,不在 ai_tool 表里。
      */
     private static final List<String> DEFAULT_TOOL_CODES = List.of(
-            "read", "write", "edit", "grep", "find", "ls", "bash");
+            "read", "write", "edit", "grep", "find", "ls", "bash", "batch_search");
 
     /**
      * 助手提示词里固定的行为规则。
