@@ -1,11 +1,12 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { ChatBody, MessageInput, WorkspaceDrawer, toast } from '@agenthub-cloud/ui'
+import { buildTurns } from '@agenthub-cloud/chat'
 import { useChatRun } from '../composables/useChatRun'
 import { useFloatingWindow } from '../composables/useFloatingWindow'
 import AppAssistantHistory from './AppAssistantHistory.vue'
 import { assistantClientTools, client } from '../lib/chatClient'
-import { listSession } from '../api/session'
+import { getSessionTimeline, listSession } from '../api/session'
 import { uploadWorkspaceFile } from '../api/workspace'
 import { genId } from '../utils/id'
 
@@ -63,6 +64,10 @@ const skillIds = ref([])
 const kbs = ref([])
 const kbIds = ref([])
 const kbLoading = ref(false)
+/** 时间线:首屏 loading、更早一页 loading、是否还有更早 */
+const timelineLoading = ref(false)
+const timelineLoadingMore = ref(false)
+const timelineHasMore = ref(false)
 
 const win = useFloatingWindow({ initialWidth: 360, initialHeight: 540 })
 
@@ -295,42 +300,134 @@ async function resolveSession() {
   // 那会必然报「会话不存在或无权访问」,把 ready 卡死,输入框永久禁用(真实踩过)。
   // 已有历史会话才恢复:失败也只影响历史回放,不能挡住发送。
   if (sid) {
+    await loadTimeline(sid)
     try {
-      await run.recoverSession(sid)
       await run.watchSession(sid)
+      await run.recoverSession(sid)
     } catch (error) {
       console.warn('[assistant] 恢复历史会话失败,仍可继续对话:', error?.msg || error)
     }
+  } else {
+    run.setTurns([])
+    timelineHasMore.value = false
   }
   ready.value = true
 }
 
-/** 切到某条历史会话(历史页点一条) */
-async function switchSession(id) {
+/**
+ * 拉一页历史消息塞进消息区。
+ *
+ * <p>**这是会话切换必须做的一步**:SDK 的 `recoverSession` 只负责「接管还在跑的 run」,
+ * 它不读消息表 —— 只调它的话,切到另一段会话看到的仍是上一段对话的内容(会话 id 换了、
+ * 画面没换),是比「新对话没反应」更隐蔽的错。消息只能走时间线接口 + `buildTurns`,
+ * 与 ChatView 的 reloadTimeline 同一套。
+ */
+async function loadTimeline(id) {
+  if (!id) return
+  timelineLoading.value = true
+  try {
+    const res = await getSessionTimeline(id, { limit: 50 })
+    const rows = Array.isArray(res?.data) ? res.data : (res?.data?.rows || res?.rows || [])
+    run.setTurns(buildTurns(rows, res?.specialEvents, res?.runs || res?.data?.runs))
+    timelineHasMore.value = !!res?.hasMore
+  } catch (error) {
+    console.warn('[assistant] 加载会话消息失败:', error?.msg || error)
+    run.setTurns([])
+    timelineHasMore.value = false
+  } finally {
+    timelineLoading.value = false
+  }
+}
+
+/** 往上翻:取更早一页,拼在当前消息前面 */
+async function loadOlder() {
+  if (timelineLoadingMore.value || streaming.value) return
+  const turns = run.turns.value
+  const beforeMessageId = turns[0]?.userMsg?.messageId
+  if (!beforeMessageId) return
+  timelineLoadingMore.value = true
+  try {
+    const res = await getSessionTimeline(sessionId.value, { limit: 50, beforeMessageId })
+    const rows = res?.data?.rows || res?.data || res?.rows || []
+    const older = buildTurns(rows, res?.specialEvents, res?.runs || res?.data?.runs)
+    if (older.length) run.turns.value = [...older, ...run.turns.value]
+    timelineHasMore.value = !!res?.hasMore
+  } catch (error) {
+    console.warn('[assistant] 加载更早消息失败:', error?.msg || error)
+  } finally {
+    timelineLoadingMore.value = false
+  }
+}
+
+function onLoadOlder() {
+  bodyRef.value?.preparePrepend?.()
+  void loadOlder().finally(() => bodyRef.value?.prependAdjustment?.())
+}
+
+/** 后端把会话的知识库存成逗号分隔串,这里统一成 number[](与 ChatView 一致) */
+function parseKbIds(raw) {
+  if (Array.isArray(raw)) return raw.map(Number).filter(Boolean)
+  if (!raw) return []
+  return String(raw).split(',').map(item => Number(item.trim())).filter(Boolean)
+}
+
+/**
+ * 切到某条历史会话(历史页点一条)。
+ *
+ * <p>参数是历史页的整行(不是光一个 id):会话自己的知识库绑在 `ai_chat_session_kb` 上,
+ * 切过去要按这行恢复勾选;否则面板还带着上一段会话的选择,下一条消息会把这条会话的
+ * 知识库整组覆盖掉(ChatView 的 switchSession 也是这么做的)。
+ */
+async function switchSession(row) {
+  const id = typeof row === 'string' ? row : row?.sessionId
   if (!id) return
   historyOpen.value = false
   if (id === sessionId.value) return
-  run.detach()
   ready.value = false
   sessionId.value = id
+  if (typeof row !== 'string') kbIds.value = parseKbIds(row?.kbIds)
+  await loadTimeline(id)
   try {
-    await run.recoverSession(id)
     await run.watchSession(id)
+    await run.recoverSession(id)
   } catch (error) {
     console.warn('[assistant] 打开历史会话失败,仍可继续对话:', error?.msg || error)
   }
   ready.value = true
 }
 
-/** 新开一段对话(历史仍在这个运行项目里) */
-async function newSession() {
+/**
+ * 新开一段对话。
+ *
+ * <p><b>必须走 `run.setTurns([])`,不能只 `detach()`</b>:detach 只退订当前 run
+ * (清 activeRunId、状态回 idle),消息列表 `state.turns` 原封不动 —— 点完「新对话」
+ * 屏幕上还是上一段对话,看起来就是「点了没反应」(真实反馈)。
+ * setTurns 内部正是 detach + 换数组 + 状态回 idle,是 SDK 给这件事准备的唯一入口。
+ *
+ * <p>会话行本身是「第一次发送」时由后端建的(`/ai/chat/session` 没有空的创建接口,
+ * 上传接口用 requireOrCreateSession 顺带建),所以这里能做的只有:清消息、换 id。
+ */
+function newSession() {
   historyOpen.value = false
   spaceOpen.value = false
-  run.detach()
+  run.setTurns([])
+  timelineHasMore.value = false
+  timelineLoadingMore.value = false
   sessionId.value = genId()
+  // 本轮技能/知识库跟着复位:新会话不该继承上一段的选择
+  skillIds.value = []
+  kbIds.value = []
   // 新会话还不存在,不能 watch(否则报「会话不存在」并卡死输入框);
   // 发送时后端会建会话,SDK 自己会订阅。
   ready.value = true
+  void focusInput()
+  toast('已开始新对话,发出第一条消息后会进入历史')
+}
+
+/** 把焦点放回输入框:新开对话以后光标就该在那儿 */
+async function focusInput() {
+  await nextTick()
+  cardRef.value?.querySelector('.chat-input__textarea')?.focus()
 }
 
 async function send(data) {
@@ -511,7 +608,11 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
             :streaming="streaming"
             :agent-id="assistant.agentId"
             :current-session-id="sessionId"
-            :kb-ids="[]"
+            :kb-ids="kbIds"
+            :has-more="timelineHasMore"
+            :loading-more="timelineLoadingMore"
+            :loading="timelineLoading"
+            @load-older="onLoadOlder"
           >
             <template #empty>
               <div class="ia-empty">

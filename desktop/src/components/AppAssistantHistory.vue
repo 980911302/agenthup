@@ -120,7 +120,8 @@ function timeOf(row) {
 }
 
 function open(row) {
-  emit('select', row.sessionId)
+  // 整行传出去:切过去时要恢复这条会话自己挂的知识库(见 AppAssistantPanel.switchSession)
+  emit('select', row)
 }
 
 async function remove(row) {
