@@ -24,6 +24,8 @@ export interface AppContext {
   expiresAt?: number
 }
 
+import versionJson from '../version.json'
+
 export interface AppInfo {
   name: string
   version: string
@@ -274,9 +276,7 @@ async function parseBody(response: Response): Promise<unknown> {
 
 /** 读取 version.json(仅供页脚展示,不涉及平台数据接口) */
 export async function readAppInfo(): Promise<AppInfo> {
-  const response = await fetch('version.json')
-  if (!response.ok) {
-    throw new Error(`version.json 读取失败: ${response.status}`)
-  }
-  return (await response.json()) as AppInfo
+  // 构建期内联,不在运行时 fetch:根目录的 version.json 不会进 dist(Vite 只复制 public/),
+  // 之前这样取在预览里必然 404,连累 app-methods 的 getAppInfo 一起抛错。
+  return versionJson
 }
