@@ -109,8 +109,10 @@ function onFabPointerDown(event) {
 function openCard() {
   if (fabPos.value) {
     const host = containerBox()
-    const left = clampTo(fabPos.value.left - (win.width.value - 46), 0, host.w - win.width.value)
-    const top = clampTo(fabPos.value.top - (win.height.value - 46), 0, host.h - win.height.value)
+    const fabWidth = fabRef.value?.offsetWidth || 96
+    const fabHeight = fabRef.value?.offsetHeight || 42
+    const left = clampTo(fabPos.value.left - (win.width.value - fabWidth), 0, host.w - win.width.value)
+    const top = clampTo(fabPos.value.top - (win.height.value - fabHeight), 0, host.h - win.height.value)
     win.position.value = { left, top }
   }
   open.value = true
@@ -183,14 +185,18 @@ async function resolveSession() {
     sid = ''
   }
   sessionId.value = sid || genId()
-  try {
-    await run.recoverSession(sessionId.value)
-    await run.watchSession(sessionId.value)
-    ready.value = true
-  } catch (error) {
-    ready.value = false
-    toast(error?.msg || '应用助手连接失败')
+  // 关键:会话是「第一次发送」时由后端创建的。没有历史会话时不能 recover/watch ——
+  // 那会必然报「会话不存在或无权访问」,把 ready 卡死,输入框永久禁用(真实踩过)。
+  // 已有历史会话才恢复:失败也只影响历史回放,不能挡住发送。
+  if (sid) {
+    try {
+      await run.recoverSession(sid)
+      await run.watchSession(sid)
+    } catch (error) {
+      console.warn('[assistant] 恢复历史会话失败,仍可继续对话:', error?.msg || error)
+    }
   }
+  ready.value = true
   void loadHistory()
 }
 
@@ -207,10 +213,10 @@ async function switchSession(id) {
   try {
     await run.recoverSession(id)
     await run.watchSession(id)
-    ready.value = true
   } catch (error) {
-    toast(error?.msg || '打开历史会话失败')
+    console.warn('[assistant] 打开历史会话失败,仍可继续对话:', error?.msg || error)
   }
+  ready.value = true
 }
 
 /** 新开一段对话(历史仍在这个运行项目里) */
@@ -219,13 +225,9 @@ async function newSession() {
   spaceOpen.value = false
   run.detach()
   sessionId.value = genId()
-  ready.value = false
-  try {
-    await run.watchSession(sessionId.value)
-    ready.value = true
-  } catch (error) {
-    toast(error?.msg || '应用助手连接失败')
-  }
+  // 新会话还不存在,不能 watch(否则报「会话不存在」并卡死输入框);
+  // 发送时后端会建会话,SDK 自己会订阅。
+  ready.value = true
   void loadHistory()
 }
 
@@ -481,6 +483,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         :aria-label="title"
         @pointerdown="onFabPointerDown"
       >
+        <span class="ia-fab__text">AI助手</span>
         <span class="ia-fab__mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 8V4H8"/>
@@ -516,14 +519,16 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   cursor: grab;
 
   &:active { cursor: grabbing; }
-  width: 46px;
-  height: 46px;
+  width: auto;
+  height: 42px;
+  padding: 0 15px 0 13px;
+  gap: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: none;
-  border-radius: 50%;
+  border-radius: 999px;
   background:
     radial-gradient(120% 120% at 30% 18%, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 58%),
     var(--accent-gradient, linear-gradient(135deg, #3b82f6 0%, #2563eb 100%));
@@ -556,17 +561,25 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   justify-content: center;
 
   svg {
-    width: 23px;
-    height: 23px;
+    width: 19px;
+    height: 19px;
     display: block;
   }
+}
+
+.ia-fab__text {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 /* 生成中:气泡外扩散一圈 */
 .ia-fab__ping {
   position: absolute;
   inset: -4px;
-  border-radius: 50%;
+  border-radius: 999px;
   border: 2px solid var(--accent, #2563eb);
   opacity: 0;
   animation: ia-ping 1.6s var(--ease-out, ease-out) infinite;
