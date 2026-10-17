@@ -127,7 +127,8 @@ const title = computed(() => {
 const titleHint = computed(() => props.assistant?.agentName || title.value)
 
 /**
- * 头像:统一用内联线性 SVG 徽标(星芒),不用 emoji ——
+ * 头像:用 Lucide 的 `bot` 图标(ISC License,https://lucide.dev/icons/bot),
+ * 内联而非引依赖 —— 24×24 线性、stroke 2,与项目其余图标同一规格。不用 emoji:
  * emoji 在各平台字形不一致,放在功能入口上既不稳定也不够设计感;
  * 只有应用显式配了图片地址(icon 是 URL/data URI)时才改成图片。
  */
@@ -137,6 +138,13 @@ const avatarImage = computed(() => {
   return /^(https?:)?\/\//.test(icon) || icon.startsWith('data:image') ? icon : ''
 })
 const spaceProjectId = computed(() => props.assistant?.projectId ?? null)
+
+/** 空态建议:点一下直接发出去,省得使用者不知道能问什么 */
+const emptyPrompts = [
+  '当前页面上有什么?',
+  '这个应用能做什么?',
+  '帮我整理一份使用说明'
+]
 
 /** 展开/收起历史;展开时重拉一次,免得列表过期 */
 function toggleHistory() {
@@ -315,10 +323,14 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
           </span>
           <span class="ia-avatar" aria-hidden="true">
             <img v-if="avatarImage" :src="avatarImage" alt="" />
-            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 3.2l1.9 5.4 5.4 1.9-5.4 1.9L12 17.8l-1.9-5.4L4.7 10.5l5.4-1.9z"/>
-              <path d="M18.4 15.6l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>
-            </svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 8V4H8"/>
+            <rect width="16" height="12" x="4" y="8" rx="2"/>
+            <path d="M2 14h2"/>
+            <path d="M20 14h2"/>
+            <path d="M15 13v2"/>
+            <path d="M9 13v2"/>
+          </svg>
           </span>
           <span class="ia-card__name" :title="titleHint">{{ title }}</span>
 
@@ -389,11 +401,38 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
             :agent-id="assistant.agentId"
             :current-session-id="sessionId"
             :kb-ids="[]"
-          />
+          >
+            <template #empty>
+              <div class="ia-empty">
+                <span class="ia-empty__mark" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 8V4H8"/>
+                    <rect width="16" height="12" x="4" y="8" rx="2"/>
+                    <path d="M2 14h2"/>
+                    <path d="M20 14h2"/>
+                    <path d="M15 13v2"/>
+                    <path d="M9 13v2"/>
+                  </svg>
+                </span>
+                <p class="ia-empty__title">我是这个应用的助手</p>
+                <p class="ia-empty__hint">可以帮你查应用里的数据、操作当前页面、在工作区里整理文件</p>
+                <div class="ia-empty__prompts">
+                  <button
+                    v-for="prompt in emptyPrompts"
+                    :key="prompt"
+                    type="button"
+                    class="ia-empty__prompt"
+                    @click="send(prompt)"
+                  >{{ prompt }}</button>
+                </div>
+              </div>
+            </template>
+          </ChatBody>
         </div>
 
         <footer class="ia-card__foot">
           <MessageInput
+            compact
             :streaming="streaming"
             :can-send="canSend"
             :show-meter="false"
@@ -443,9 +482,13 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         @pointerdown="onFabPointerDown"
       >
         <span class="ia-fab__mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3.2l1.9 5.4 5.4 1.9-5.4 1.9L12 17.8l-1.9-5.4L4.7 10.5l5.4-1.9z"/>
-            <path d="M18.4 15.6l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 8V4H8"/>
+            <rect width="16" height="12" x="4" y="8" rx="2"/>
+            <path d="M2 14h2"/>
+            <path d="M20 14h2"/>
+            <path d="M15 13v2"/>
+            <path d="M9 13v2"/>
           </svg>
         </span>
         <span v-if="streaming" class="ia-fab__ping" aria-hidden="true"></span>
@@ -670,6 +713,11 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 .ia-card__foot {
   flex: none;
   border-top: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
+
+  /* 应用助手的模型是应用固定的,「默认模型」这类选择器对它没有意义。
+     compact 只能关掉技能/知识库,模型胶囊没有开关 —— 这里按包内类名隐藏;
+     包以后若提供显式 prop,应换成 prop(类名变更时最差退回显示,不影响功能)。 */
+  :deep(.agent-pick) { display: none; }
 }
 
 /* 空间:铺满卡片(在 info 层之下,不盖住头部按钮) */
@@ -698,6 +746,78 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   }
 
   :deep(.ws-drawer-mask) { display: none !important; }
+}
+
+/* ---------- 空态 ---------- */
+.ia-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px 20px;
+  text-align: center;
+}
+
+.ia-empty__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  color: #ffffff;
+  background:
+    radial-gradient(120% 120% at 30% 18%, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 58%),
+    var(--accent-gradient, linear-gradient(135deg, #3b82f6 0%, #2563eb 100%));
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+
+  svg { width: 20px; height: 20px; }
+}
+
+.ia-empty__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ai-text, #0f172a);
+}
+
+.ia-empty__hint {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--ai-text3, #94a3b8);
+}
+
+.ia-empty__prompts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 260px;
+}
+
+.ia-empty__prompt {
+  padding: 7px 11px;
+  border: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
+  border-radius: var(--radius-sm, 8px);
+  background: var(--ai-card-off, #f7faff);
+  font-size: 12px;
+  color: var(--ai-text2, #475569);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out);
+
+  &:hover {
+    background: var(--accent-weak, rgba(37, 99, 235, 0.1));
+    border-color: var(--accent-border, rgba(37, 99, 235, 0.28));
+    color: var(--accent, #2563eb);
+  }
 }
 
 /* ---------- 历史对话 ---------- */
@@ -775,18 +895,34 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 /* ---------- 缩放把手 ---------- */
 .ia-resize {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 18px;
-  height: 18px;
-  transition: background var(--duration-fast, 140ms) var(--ease-out, ease-out);
+  /* 卡片的圆角是 20px:把手必须往里让,否则整块落在圆角外侧被 overflow 裁掉大半,
+     看得见一点点、也几乎点不到 —— 这就是「拉不大」的直接原因 */
+  right: 6px;
+  bottom: 6px;
+  width: 20px;
+  height: 20px;
+  z-index: 6;
+  border-radius: 6px;
+  cursor: nwse-resize;
+  touch-action: none;
+  transition:
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    opacity var(--duration-fast, 140ms) var(--ease-out, ease-out);
 
-  /* 悬停时整块浅底,提示「这里可以拖」 */
+  /* 三道斜线:常驻可见,不再依赖 hover 才看得出 */
+  background-image:
+    linear-gradient(135deg, transparent 0 46%, var(--ai-border-3, rgba(30, 64, 175, 0.34)) 46% 54%, transparent 54%),
+    linear-gradient(135deg, transparent 0 66%, var(--ai-border-3, rgba(30, 64, 175, 0.34)) 66% 74%, transparent 74%),
+    linear-gradient(135deg, transparent 0 86%, var(--ai-border-3, rgba(30, 64, 175, 0.34)) 86% 94%, transparent 94%);
+  opacity: 0.8;
+
   &:hover {
-    background:
-      linear-gradient(135deg, transparent 0 52%, var(--accent, #2563eb) 52% 60%,
-      transparent 60% 72%, var(--accent, #2563eb) 72% 80%, transparent 80%),
-      var(--accent-weak, rgba(37, 99, 235, 0.1));
+    opacity: 1;
+    background-color: var(--accent-weak, rgba(37, 99, 235, 0.1));
+    background-image:
+      linear-gradient(135deg, transparent 0 46%, var(--accent, #2563eb) 46% 54%, transparent 54%),
+      linear-gradient(135deg, transparent 0 66%, var(--accent, #2563eb) 66% 74%, transparent 74%),
+      linear-gradient(135deg, transparent 0 86%, var(--accent, #2563eb) 86% 94%, transparent 94%);
   }
 
   z-index: 4;
