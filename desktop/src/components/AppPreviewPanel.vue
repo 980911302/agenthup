@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { openApp, getAppPublish, publishApp, unpublishApp } from '../api/app'
 import { toast, confirmDanger } from '@agenthub-cloud/ui'
 import AppAssistantPanel from './AppAssistantPanel.vue'
+import { bindAppPageCaller, unbindAppPageCaller } from '../lib/appPageBridge'
 
 /**
  * 会话/项目绑定应用的右侧预览面板。
@@ -47,6 +48,9 @@ async function loadPreview() {
   openResult.value = null
   // 换应用就收起助手:否则会停在上一个应用的会话上
   assistantOpen.value = false
+  // 旧页面的在途请求立刻失败,并把桥摘掉(新 iframe 加载完会重新挂)
+  failPendingCalls('应用已切换,页面请求已取消')
+  unbindAppPageCaller()
   try {
     const res = await openApp(appId)
     openResult.value = res?.data || null
@@ -71,6 +75,47 @@ function reload() {
 
 function onFrameLoad() {
   loading.value = false
+  // iframe 就绪:把页面桥接到助手工具上(工具 handler 拿不到组件实例,只能走这层)
+  bindAppPageCaller(callFrame)
+}
+
+/* ==========================================================================
+   页面桥:助手工具 → postMessage → 应用页面 → 回传
+   协议见后端 ruoyi-system 的 ai/app-bridge.js;这里只做请求/应答配对。
+   ========================================================================== */
+const pendingCalls = new Map()
+let callSeq = 0
+/** 页面工具的等待上限。超时要有明确文案 —— 否则模型只会看到一个空洞的「失败」。 */
+const PAGE_TOOL_TIMEOUT_MS = 15000
+
+function callFrame(name, args) {
+  const frame = frameRef.value
+  if (!frame?.contentWindow) {
+    return Promise.reject(new Error('应用页面还没准备好,请稍候再试'))
+  }
+  const callId = 'appcall-' + (++callSeq)
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingCalls.delete(callId)
+      reject(new Error('应用页面没有响应:页面可能已跳转,或桥脚本没注入成功'))
+    }, PAGE_TOOL_TIMEOUT_MS)
+    pendingCalls.set(callId, { resolve, reject, timer })
+    frame.contentWindow.postMessage({
+      type: 'agenthub-app:tool-request',
+      callId,
+      name,
+      args: args || {}
+    }, '*')
+  })
+}
+
+/** 页面重载/关闭时让所有在途请求立刻失败,不留下挂着的 Promise。 */
+function failPendingCalls(reason) {
+  pendingCalls.forEach(pending => {
+    clearTimeout(pending.timer)
+    pending.reject(new Error(reason))
+  })
+  pendingCalls.clear()
 }
 
 /** 宿主握手:校验来源是当前 iframe,再注入应用数据上下文 */
@@ -79,6 +124,21 @@ function onMessage(event) {
   const result = openResult.value
   if (!frame || !result || event.source !== frame.contentWindow) return
   const payload = event.data || {}
+
+  // 页面桥的应答:按 callId 唤醒对应的 Promise
+  if (payload.type === 'agenthub-app:tool-result') {
+    const pending = pendingCalls.get(payload.callId)
+    if (!pending) return
+    pendingCalls.delete(payload.callId)
+    clearTimeout(pending.timer)
+    if (payload.ok) {
+      pending.resolve(payload.data)
+    } else {
+      pending.reject(new Error(payload.error || '应用页面执行失败'))
+    }
+    return
+  }
+
   if (payload.type !== 'agenthub-app:hello') return
   frame.contentWindow.postMessage({
     type: 'agenthub-app:context',
@@ -178,7 +238,12 @@ function copyEntryUrl() {
 }
 
 onMounted(() => window.addEventListener('message', onMessage))
-onBeforeUnmount(() => window.removeEventListener('message', onMessage))
+onBeforeUnmount(() => {
+  window.removeEventListener('message', onMessage)
+  // 面板销毁:摘掉页面桥并让在途请求失败,避免助手工具挂在一个已经没了的页面
+  failPendingCalls('应用预览已关闭')
+  unbindAppPageCaller()
+})
 
 defineExpose({ reload })
 </script>

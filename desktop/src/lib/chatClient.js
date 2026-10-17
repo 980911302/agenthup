@@ -4,6 +4,7 @@ import request from '../api/request'
 import { getToken } from '../utils/auth'
 import { toast } from '@agenthub-cloud/ui'
 import { registerDesktopTools } from '../tools/appTools'
+import { registerAppPageTools } from '../tools/appPageTools'
 
 export const client = createChatClient({
   http: request,
@@ -50,3 +51,5 @@ export const assistantClientTools = createClientToolRegistry({
   clientType: 'desktop',
   onNotice: message => toast(message)
 })
+
+registerAppPageTools(assistantClientTools)

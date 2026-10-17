@@ -20,6 +20,7 @@ import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.core.page.TableDataInfo;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.system.ai.app.AppPageBridge;
 import com.ruoyi.system.ai.app.AiAppPreviewService;
 import com.ruoyi.system.ai.app.AiAppPublishProperties;
 import com.ruoyi.system.domain.AiApp;
@@ -163,13 +164,22 @@ public class AiAppController extends BaseController
         }
         response.reset();
         response.setContentType(file.contentType());
-        response.setContentLengthLong(file.sizeBytes());
+        boolean inject = AppPageBridge.isHtml(file.contentType());
+        byte[] body = inject ? AppPageBridge.injectHtml(Files.readAllBytes(file.path())) : null;
+        response.setContentLengthLong(inject ? body.length : file.sizeBytes());
         response.setHeader("Cache-Control", file.immutable()
                 ? "public, max-age=31536000, immutable"
                 : "no-cache");
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Referrer-Policy", "no-referrer");
-        Files.copy(file.path(), response.getOutputStream());
+        if (inject)
+        {
+            response.getOutputStream().write(body);
+        }
+        else
+        {
+            Files.copy(file.path(), response.getOutputStream());
+        }
     }
 
     /**
@@ -189,13 +199,23 @@ public class AiAppController extends BaseController
         AiAppPreviewService.PreviewFile file = aiAppPreviewService.resolve(ticket, path);
         response.reset();
         response.setContentType(file.contentType());
-        response.setContentLengthLong(file.sizeBytes());
+        // 页面桥:只注 HTML,注入后长度变了,不能再报文件原大小
+        boolean inject = AppPageBridge.isHtml(file.contentType());
+        byte[] body = inject ? AppPageBridge.injectHtml(Files.readAllBytes(file.path())) : null;
+        response.setContentLengthLong(inject ? body.length : file.sizeBytes());
         response.setHeader("Cache-Control", "no-cache");
         response.setHeader("Access-Control-Allow-Origin", "*");
         response.setHeader("Content-Security-Policy",
                 "sandbox allow-scripts allow-forms allow-popups allow-downloads");
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Referrer-Policy", "no-referrer");
-        Files.copy(file.path(), response.getOutputStream());
+        if (inject)
+        {
+            response.getOutputStream().write(body);
+        }
+        else
+        {
+            Files.copy(file.path(), response.getOutputStream());
+        }
     }
 }
