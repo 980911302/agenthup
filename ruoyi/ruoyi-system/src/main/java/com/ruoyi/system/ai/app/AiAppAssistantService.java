@@ -130,6 +130,14 @@ public class AiAppAssistantService
         agent.setCreateBy(username);
         agent.setToolIds(toolIds.isEmpty() ? null : toolIds.toArray(new Long[0]));
         inheritModelCode(agent, sessionId);
+        if (StringUtils.isEmpty(agent.getModelCode()))
+        {
+            // 不阻断建应用(助手是增强能力),但没有模型的助手会在 prepare 里被跳过,
+            // 所以这里必须留下可排查的痕迹:否则现象是「建了应用但一直没有助手」。
+            log.warn("应用助手创建时没有继承到模型,打开应用时将不挂浮窗 "
+                    + "(去智能体管理页给该助手补 model_code): appId={} sessionId={}",
+                    app.getAppId(), sessionId);
+        }
         aiAgentService.insertAiAgent(agent);
         app.setRuntimeAgentId(agent.getAgentId());
         AiApp update = new AiApp();
@@ -163,6 +171,15 @@ public class AiAppAssistantService
         if (!"0".equals(agent.getStatus()))
         {
             // 停用是运维动作,静默返回 null(不挂浮窗)即可
+            return null;
+        }
+        if (StringUtils.isEmpty(agent.getModelCode()))
+        {
+            // 没有模型就发不出任何一句话:ChatModelFactory.get(null) 会抛「请选择对话模型」,
+            // 而使用者根本没选过模型,看到这个错只会困惑。所以干脆不挂助手。
+            // 运维在智能体管理页补上模型后,下次打开应用就会自动出现。
+            log.warn("应用助手未绑定模型,本次不挂浮窗(去智能体管理页补 model_code): appId={} agentId={}",
+                    app.getAppId(), agent.getAgentId());
             return null;
         }
         Long projectId = ensureRuntimeProject(app, userId, username);
@@ -343,7 +360,10 @@ public class AiAppAssistantService
      * @param description 助手描述
      * @param icon        助手图标
      * @param projectId   该使用者的运行项目ID(会话/工作区都挂它)
-     * @param sessionType 会话类型:app_runtime(正式)/ app_runtime_preview(预览)
+     * @param sessionType 会话类型(app_runtime 正式 / app_runtime_preview 预览)。
+     *                    <b>当前只作信息下发</b>:run.create 还没有接收 sessionType 的字段,
+     *                    建会话落库是默认的 chat。会话隔离靠 projectId ——
+     *                    运行项目是助手专用的,本身就是隔离边界。
      */
     public record AssistantContext(Long appId, Long agentId, String agentName, String description,
                                    String icon, Long projectId, String sessionType)

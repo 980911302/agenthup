@@ -69,7 +69,7 @@ psql -U postgres -d kb_db < 11_mem_pg.sql
 | `15_ai_user_file_menu.sql` | 菜单 | sys_menu, sys_role_menu(个人文件菜单 2130-2132 与 `ai:userfile:*` 权限点) |
 | `16_oauth_keycloak.sql` | 认证(可选) | sys_user_oauth_account(启用 `OAUTH_LOGIN_ENABLED` 时必需) |
 | `17_ai_app_template.sql` | 应用 | ai_app_template + 菜单 2150-2154(`ai:appTemplate:*`,挂 2100「应用」下) |
-| `18_ai_app.sql` | 应用 | ai_app(应用实体:会话/项目绑定、模版快照)+ 菜单 2160-2161(`ai:app:*`) |
+| `18_ai_app.sql` | 应用 | ai_app(应用实体:会话/项目绑定、模版快照、应用内助手绑定)+ ai_app_runtime(每个使用者在该应用下的运行空间)+ 菜单 2160-2161(`ai:app:*`) |
 
 ## 与旧脚本的对应关系
 
@@ -77,9 +77,9 @@ psql -U postgres -d kb_db < 11_mem_pg.sql
 
 | 新脚本 | 合并了哪些旧脚本 |
 |--------|-----------------|
-| 01 | ai_agent_appearance.sql, ai_agent_image_model.sql, kb_phase1.sql(agent列部分) |
+| 01 | ai_agent_appearance.sql, ai_agent_image_model.sql, kb_phase1.sql(agent列部分), ai_agent_type.sql(agent_type 用途列) |
 | 02 | ai_chat_attachment.sql, ai_model_supply_refactor.sql, drop_ai_channel_weight.sql, ai_model_visibility.sql(模型可见范围列) |
-| 03 | ai_chat_session.sql, ai_chat_context.sql, ai_chat_run.sql, ai_trace_span.sql, ai_chat_message_tokens_comment.sql, ai_chat_session_kb.sql(会话-知识库关联), ai_project.sql(项目表+会话 project_id 列) |
+| 03 | ai_chat_session.sql, ai_chat_context.sql, ai_chat_run.sql, ai_trace_span.sql, ai_chat_message_tokens_comment.sql, ai_chat_session_kb.sql(会话-知识库关联), ai_project.sql(项目表+会话 project_id 列), ai_app_runtime.sql(ai_project.project_type 列) |
 | 04 | ai_llm_call.sql, ai_llm_call_cache_tokens.sql |
 | 05 | ai_mcp_tool.sql, ai_tool_policy.sql, ai_remark.sql, fix_ai_tool_description_length.sql |
 | 06 | ai_job.sql(表结构部分) |
@@ -90,7 +90,7 @@ psql -U postgres -d kb_db < 11_mem_pg.sql
 | 15 | ai_user_file_menu.sql |
 | 16 | oauth_keycloak.sql |
 | 17 | ai_app_template.sql, ai_app_template_menu.sql |
-| 18 | ai_app.sql, ai_app_menu.sql |
+| 18 | ai_app.sql, ai_app_menu.sql, ai_app_runtime.sql(ai_app.runtime_agent_id 列 + ai_app_runtime 表) |
 | 19 | ai_app_publish.sql |
 
 ## 注意事项

@@ -38,10 +38,16 @@ const title = computed(() => props.assistant?.agentName || '应用助手')
 const emoji = computed(() => props.assistant?.icon || '🤖')
 
 /**
- * 解析会话:复用该运行项目下最近的同类型会话;没有就开一个新的。
+ * 解析会话:复用该运行项目下最近的会话;没有就开一个新的。
  *
- * <p>复用而不是每次新建,使用者才看得到「上次问到哪了」。sessionType 一并过滤,
- * 免得预览态的会话串进正式态(两者历史刻意不混)。
+ * <p>只按 projectId 过滤,**不按 sessionType**:后端 /ai/chat/run 目前没有接收
+ * sessionType 的字段(ChatRunService 建会话时传的是 null,落库是默认的 chat),
+ * 按它过滤会永远查不到。
+ *
+ * <p>这不影响正确性:运行项目是助手专用的(project_type=application_runtime,
+ * 不进用户的项目列表,UI 也拿不到它的 id),所以 projectId 本身就是隔离边界 ——
+ * 这个项目下的会话必然都是助手会话。等以后有了「正式态」(非预览)入口、
+ * 后端也接收 sessionType 时,再把类型过滤加回来。
  */
 async function resolveSession() {
   const ctx = props.assistant
@@ -52,8 +58,7 @@ async function resolveSession() {
     const res = await listSession({
       pageNum: 1,
       pageSize: 1,
-      projectId: ctx.projectId,
-      sessionType: ctx.sessionType || 'app_runtime'
+      projectId: ctx.projectId
     })
     const rows = Array.isArray(res?.rows) ? res.rows : []
     sid = rows[0]?.sessionId || ''
