@@ -99,8 +99,10 @@ function containerBox() {
  */
 function onFabPointerDown(event) {
   if (event.button !== 0) return
+  const el = fabRef.value
+  if (!el) return
   const host = containerBox()
-  const rect = fabRef.value.getBoundingClientRect()
+  const rect = el.getBoundingClientRect()
   const startLeft = rect.left - host.left
   const startTop = rect.top - host.top
   const originX = event.clientX
@@ -108,25 +110,48 @@ function onFabPointerDown(event) {
   let moved = false
   event.preventDefault()
 
+  // 拖动期间直接写 style,松手才提交回 fabPos —— 每帧改 ref 会让整个面板跟着重渲染
+  let next = { left: startLeft, top: startTop }
   const onMove = move => {
     const dx = move.clientX - originX
     const dy = move.clientY - originY
     if (!moved && Math.abs(dx) + Math.abs(dy) < FAB_DRAG_THRESHOLD) return
     moved = true
-    fabPos.value = {
+    next = {
       left: clampTo(startLeft + dx, 0, host.w - rect.width),
       top: clampTo(startTop + dy, 0, host.h - rect.height)
     }
+    el.style.left = next.left + 'px'
+    el.style.top = next.top + 'px'
+    el.style.right = 'auto'
+    el.style.bottom = 'auto'
   }
   const onUp = () => {
     globalThis.removeEventListener('pointermove', onMove)
     globalThis.removeEventListener('pointerup', onUp)
     globalThis.removeEventListener('pointercancel', onUp)
-    if (!moved) openCard()
+    globalThis.removeEventListener('lostpointercapture', onUp)
+    globalThis.document?.documentElement.classList.remove('is-ia-dragging')
+    try {
+      if (el.hasPointerCapture?.(event.pointerId)) el.releasePointerCapture(event.pointerId)
+    } catch (error) {
+      // 捕获已随 pointerup 自动释放
+    }
+    if (moved) fabPos.value = next
+    else openCard()
+  }
+  globalThis.document?.documentElement.classList.add('is-ia-dragging')
+  // 同浮窗缩放:气泡也压在预览 iframe 上,拖出去以后 iframe 会吞掉 pointermove/pointerup。
+  // 不捕获的话不光拖不动,连「松手」都收不到 —— 气泡会跟着指针乱跑(幽灵拖动)。
+  try {
+    el.setPointerCapture?.(event.pointerId)
+  } catch (error) {
+    // 指针已经抬起(极快的点击):退回普通 window 监听
   }
   globalThis.addEventListener('pointermove', onMove)
   globalThis.addEventListener('pointerup', onUp)
   globalThis.addEventListener('pointercancel', onUp)
+  globalThis.addEventListener('lostpointercapture', onUp)
 }
 
 /** 打开卡片:让卡片右下角贴着气泡,视觉上像是从气泡长出来 */
