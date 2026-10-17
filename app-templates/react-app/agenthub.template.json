@@ -2,7 +2,7 @@
   "code": "react-app",
   "name": "React 应用模板",
   "description": "React + TypeScript + Vite 的应用脚手架:pnpm 安装依赖,类型检查与构建内建;自带版本文件、运行期配置占位、自检脚本,以及平台系统工具与数据能力的对接约定。",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "platformFiles": [
     "AGENTS.md",
     "check.sh",
