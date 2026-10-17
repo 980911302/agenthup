@@ -1,8 +1,18 @@
 /**
  * 应用页面工具的渠道工具定义(应用助手专用)。
  *
- * <p>注册到 `assistantClientTools`(不是主聊天的 clientTools):
- * 这两个工具只在「使用者正打开某个应用页面」时有意义,主聊天不该出现它们。
+ * <p>schema 与描述对齐 baize 的「应用页面工具库」
+ * (`sql/postgresql/light-app-runtime-page-tools.sql` 里的 inputSchema)。
+ * 自己拍脑袋写会漏三处,这三处正是「能不能真的填表单」的分界:
+ * <ul>
+ *   <li>{@code select} 的 value 是<b>选项文字</b>,不是 option 的 value 属性;</li>
+ *   <li>{@code confirmed} 是<b>每个 action 各自一个</b> —— 一次调用里填完整张表,
+ *       只对最后那个「提交」确认;</li>
+ *   <li>{@code press} 的按键走独立的 {@code key},不跟 {@code value} 混用。</li>
+ * </ul>
+ *
+ * <p>注册到 `assistantClientTools`(不是主聊天的 clientTools):这两个工具只在
+ * 「使用者正打开某个应用页面」时有意义。
  *
  * <p>实际执行在页面里:后端往预览页与发布页的 HTML 注入了桥脚本
  * (见 ruoyi-system 的 AppPageBridge),这里只负责把请求转交给持有 iframe 的面板
@@ -13,47 +23,65 @@ import { callAppPage } from '../lib/appPageBridge'
 export function registerAppPageTools(clientTools) {
   clientTools.defineClientTool({
     name: 'readCurrentApp',
-    description: '读取使用者当前打开的应用页面:列出可见的按钮、链接、输入框、下拉框、'
-      + '勾选框(每项带编号、名称、当前值,以及是否为写入操作),并附页面主要文字。'
-      + '有弹窗时只列弹窗里的元素。回答「页面上有什么」「这个字段现在填的是什么」之前先读;'
-      + '操作页面前也必须先读,因为操作要用本次读取得到的编号。',
-    parameters: { type: 'object', properties: {} }
-  }, async () => callAppPage('readCurrentApp', {}))
+    description: '读取使用者当前打开的应用页面:标题、打开着的弹窗,以及可见的按钮、链接、'
+      + '输入框、下拉框、勾选框等可操作元素(每个带编号 ref、名称、当前值,以及必填、禁用、'
+      + '在可视区外等状态;会保存、提交、删除数据的按钮标 risk: write)和页面主要文字。'
+      + '有弹窗时只列出弹窗里的元素。操作页面前先调用;页面变化后重新读取,编号以最新一次为准。',
+    parameters: {
+      type: 'object',
+      properties: {
+        includeText: { type: 'boolean', description: '是否附带页面主要文字,默认 true' }
+      },
+      additionalProperties: false
+    }
+  }, async (args) => callAppPage('readCurrentApp', args || {}))
 
   clientTools.defineClientTool({
     name: 'operateCurrentApp',
-    description: '像使用者一样操作当前应用页面:按 readCurrentApp 给出的编号执行'
-      + '点击(click)、填写(fill)、选择(select)、勾选(check/uncheck)、按键(press)、'
-      + '滚动(scroll),按数组顺序执行。编号来自最近一次 readCurrentApp,页面变化后会失效,'
-      + '此时要重新读取。**会改动数据的操作(保存、提交、删除、确定、审核等按钮,'
-      + 'readCurrentApp 里标为 risk=write)必须先向使用者说明要写入什么并得到同意,'
-      + '然后在本次调用里传 confirmed=true**;使用者只让你填写时,填好就停下让他自己保存。',
+    description: '按 readCurrentApp 返回的编号操作使用者当前打开的应用页面,和使用者自己点一样:'
+      + 'click 点击按钮、链接、选项;fill 填写输入框;select 选择原生下拉框(value 写选项文字);'
+      + 'check / uncheck 勾选;press 按键(key 如 Enter、Escape);scroll 滚动到元素'
+      + '(不带 ref 时 value 可为 up、down、top、bottom)。按顺序执行,遇到失败就停下,'
+      + '返回每步结果和操作后的页面。标有 risk: write 的按钮会保存、提交、删除或确认数据:'
+      + '必须先向使用者说明要写入的内容并得到同意,再在这一步传 confirmed: true,未确认会被拒绝。'
+      + '填写、打开弹窗、切换页面、查询不需要确认;使用者只让你填写时,填好就停下,请他检查后自己保存。'
+      + '不代填密码,不选择文件。',
     parameters: {
       type: 'object',
       properties: {
         actions: {
           type: 'array',
-          description: '要执行的动作,按顺序执行;一步失败即停止',
+          minItems: 1,
+          maxItems: 20,
+          description: '按顺序执行的操作',
           items: {
             type: 'object',
             properties: {
-              id: { type: 'string', description: 'readCurrentApp 返回的元素编号' },
               action: {
                 type: 'string',
                 enum: ['click', 'fill', 'select', 'check', 'uncheck', 'press', 'scroll'],
                 description: '动作类型'
               },
-              value: { type: 'string', description: 'fill 的文本 / select 的选项值 / press 的按键,默认 Enter' }
+              ref: {
+                type: 'string',
+                maxLength: 10,
+                description: 'readCurrentApp 返回的元素编号,如 kqz12;页面变化后要用新读取的编号'
+              },
+              value: {
+                type: 'string',
+                maxLength: 2000,
+                description: 'fill 的内容、select 的选项文字,或不带 ref 时 scroll 的方向'
+              },
+              key: { type: 'string', maxLength: 30, description: 'press 的按键名' },
+              confirmed: { type: 'boolean', description: '使用者已同意执行这一步的写入操作' }
             },
-            required: ['action']
+            required: ['action'],
+            additionalProperties: false
           }
-        },
-        confirmed: {
-          type: 'boolean',
-          description: '本次操作包含写入时,使用者已明确同意才传 true;否则页面会拒绝执行'
         }
       },
-      required: ['actions']
+      required: ['actions'],
+      additionalProperties: false
     }
   }, async (args) => callAppPage('operateCurrentApp', args || {}))
 }

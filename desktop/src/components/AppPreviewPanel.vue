@@ -85,8 +85,11 @@ function onFrameLoad() {
    ========================================================================== */
 const pendingCalls = new Map()
 let callSeq = 0
-/** 页面工具的等待上限。超时要有明确文案 —— 否则模型只会看到一个空洞的「失败」。 */
-const PAGE_TOOL_TIMEOUT_MS = 15000
+/**
+ * 页面工具各自的等待上限,对齐 baize 工具库的 timeoutMs(read 30s / operate 90s)。
+ * 一次填十来个字段再提交是正常操作,统一压到 15s 会把多步操作误判成失败。
+ */
+const PAGE_TOOL_TIMEOUT_MS = { readCurrentApp: 30000, operateCurrentApp: 90000 }
 
 function callFrame(name, args) {
   const frame = frameRef.value
@@ -94,11 +97,12 @@ function callFrame(name, args) {
     return Promise.reject(new Error('应用页面还没准备好,请稍候再试'))
   }
   const callId = 'appcall-' + (++callSeq)
+  const timeout = PAGE_TOOL_TIMEOUT_MS[name] || 30000
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingCalls.delete(callId)
       reject(new Error('应用页面没有响应:页面可能已跳转,或桥脚本没注入成功'))
-    }, PAGE_TOOL_TIMEOUT_MS)
+    }, timeout)
     pendingCalls.set(callId, { resolve, reject, timer })
     frame.contentWindow.postMessage({
       type: 'agenthub-app:tool-request',
