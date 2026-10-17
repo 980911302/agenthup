@@ -449,7 +449,7 @@ defineExpose({ reload })
         应用内助手:常驻在应用右下角(圆形气泡),展开成浮卡 —— 对齐 baize 的 AppAssistant,
         它是 iframe 的兄弟节点,不需要顶栏开关。没有助手时组件自己什么都不渲染。
       -->
-      <AppAssistantPanel :assistant="assistantContext" />
+      <AppAssistantPanel :assistant="assistantContext" :app-name="appName" />
     </div>
 
     <!-- 分享:v-if 而不是 v-show,配合 app-modal 过渡(项目统一的弹层动效) -->

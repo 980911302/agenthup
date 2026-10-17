@@ -22,7 +22,9 @@ import { genId } from '../utils/id'
  */
 const props = defineProps({
   /** openApp 下发的助手上文;null 表示该应用没有助手,组件不渲染 */
-  assistant: { type: Object, default: null }
+  assistant: { type: Object, default: null },
+  /** 应用名:标题显示「<应用名> 助手」,比读智能体名(可能是会话标题)好看且稳定 */
+  appName: { type: String, default: '' }
 })
 
 const run = useChatRun({ clientTools: assistantClientTools })
@@ -117,8 +119,23 @@ function openCard() {
 const turns = run.turns
 const streaming = computed(() => run.status.value === 'streaming')
 const canSend = computed(() => ready.value && !streaming.value)
-const title = computed(() => props.assistant?.agentName || '应用助手')
-const emoji = computed(() => props.assistant?.icon || '🤖')
+/** 标题优先「应用名 助手」;智能体名可能是「会话标题 + 后缀」,又长又生硬,只放 tooltip */
+const title = computed(() => {
+  const name = props.appName.trim()
+  return name ? name + ' 助手' : '应用助手'
+})
+const titleHint = computed(() => props.assistant?.agentName || title.value)
+
+/**
+ * 头像:统一用内联线性 SVG 徽标(星芒),不用 emoji ——
+ * emoji 在各平台字形不一致,放在功能入口上既不稳定也不够设计感;
+ * 只有应用显式配了图片地址(icon 是 URL/data URI)时才改成图片。
+ */
+const avatarImage = computed(() => {
+  const icon = (props.assistant?.icon || '').trim()
+  if (!icon) return ''
+  return /^(https?:)?\/\//.test(icon) || icon.startsWith('data:image') ? icon : ''
+})
 const spaceProjectId = computed(() => props.assistant?.projectId ?? null)
 
 /** 展开/收起历史;展开时重拉一次,免得列表过期 */
@@ -296,8 +313,14 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
               <circle cx="3" cy="13" r="1.2"/><circle cx="7" cy="13" r="1.2"/>
             </svg>
           </span>
-          <span class="ia-card__emoji" aria-hidden="true">{{ emoji }}</span>
-          <span class="ia-card__name" :title="title">{{ title }}</span>
+          <span class="ia-avatar" aria-hidden="true">
+            <img v-if="avatarImage" :src="avatarImage" alt="" />
+            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3.2l1.9 5.4 5.4 1.9-5.4 1.9L12 17.8l-1.9-5.4L4.7 10.5l5.4-1.9z"/>
+              <path d="M18.4 15.6l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>
+            </svg>
+          </span>
+          <span class="ia-card__name" :title="titleHint">{{ title }}</span>
 
           <button type="button" class="ia-icon" title="历史对话" aria-label="历史对话" @click="toggleHistory">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -361,7 +384,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
           <ChatBody
             ref="bodyRef"
             :turns="turns"
-            :assistant-emoji="emoji"
+            :assistant-emoji="'✦'"
             :streaming="streaming"
             :agent-id="assistant.agentId"
             :current-session-id="sessionId"
@@ -415,11 +438,16 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         type="button"
         class="ia-fab"
         :style="fabStyle"
-        title="拖动可移动,点击打开"
+        :title="titleHint + ' · 拖动可移动,点击打开'"
         :aria-label="title"
         @pointerdown="onFabPointerDown"
       >
-        <span class="ia-fab__emoji" aria-hidden="true">{{ emoji }}</span>
+        <span class="ia-fab__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3.2l1.9 5.4 5.4 1.9-5.4 1.9L12 17.8l-1.9-5.4L4.7 10.5l5.4-1.9z"/>
+            <path d="M18.4 15.6l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>
+          </svg>
+        </span>
         <span v-if="streaming" class="ia-fab__ping" aria-hidden="true"></span>
       </button>
     </Transition>
@@ -453,10 +481,15 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: var(--accent-gradient, linear-gradient(135deg, #3b82f6 0%, #2563eb 100%));
+  background:
+    radial-gradient(120% 120% at 30% 18%, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 58%),
+    var(--accent-gradient, linear-gradient(135deg, #3b82f6 0%, #2563eb 100%));
   color: #ffffff;
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.34);
+  box-shadow:
+    0 10px 24px rgba(37, 99, 235, 0.34),
+    0 2px 6px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
   transition:
     transform var(--duration-fast, 140ms) var(--ease-out, ease-out),
     box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
@@ -474,7 +507,17 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   }
 }
 
-.ia-fab__emoji { font-size: 20px; line-height: 1; }
+.ia-fab__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  svg {
+    width: 23px;
+    height: 23px;
+    display: block;
+  }
+}
 
 /* 生成中:气泡外扩散一圈 */
 .ia-fab__ping {
@@ -545,7 +588,36 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   .ia-card__head:hover & { opacity: 1; }
 }
 
-.ia-card__emoji { font-size: 15px; line-height: 1; }
+.ia-avatar {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: #ffffff;
+  background:
+    radial-gradient(120% 120% at 30% 18%, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 58%),
+    var(--accent-gradient, linear-gradient(135deg, #3b82f6 0%, #2563eb 100%));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 1px 3px rgba(37, 99, 235, 0.28);
+
+  svg {
+    width: 13px;
+    height: 13px;
+    display: block;
+  }
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 7px;
+    display: block;
+  }
+}
 
 .ia-card__name {
   flex: 1;
