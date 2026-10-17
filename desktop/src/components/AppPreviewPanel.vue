@@ -50,9 +50,6 @@ const appName = computed(() =>
 /** 调用者是否归属人。非归属人也能打开,但搭建侧动作(发布/撤销)不给他出现。 */
 const isOwner = computed(() => openResult.value?.owner !== false)
 
-/** 应用助手开关。切应用时重置,免得助手停顿在另一个应用的会话上。 */
-const assistantOpen = ref(false)
-
 /**
  * 应用内助手上下文:由 openApp 的 assistant 段下发(agentId/projectId/sessionType)。
  * null = 该应用没有助手(存量应用)或助手已停用 —— 此时入口按钮不出现。
@@ -87,8 +84,6 @@ async function loadPreview() {
   errorText.value = ''
   frameSrc.value = ''
   openResult.value = null
-  // 换应用就收起助手:否则会停在上一个应用的会话上
-  assistantOpen.value = false
   // 旧页面的在途请求立刻失败,并把桥摘掉(新 iframe 加载完会重新挂)
   failPendingCalls('应用已切换,页面请求已取消')
   unbindAppPageCaller()
@@ -390,22 +385,6 @@ defineExpose({ reload })
       </div>
 
       <div class="app-preview__actions">
-        <!-- 助手入口:只有该应用确实配了助手时才出现(存量应用没有,不占位) -->
-        <button
-          v-if="assistantContext"
-          type="button"
-          class="icon-btn"
-          :class="{ 'is-active': assistantOpen }"
-          title="应用助手"
-          aria-label="应用助手"
-          @click="assistantOpen = !assistantOpen"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M3 12h2M19 12h2M5.6 18.4L7 17M17 7l1.4-1.4"/>
-            <circle cx="12" cy="12" r="3.2"/>
-          </svg>
-        </button>
-
         <button type="button" class="icon-btn" title="分享给同事(同平台已登录即可用)" aria-label="分享" @click="openShare">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.8 5.13"/>
@@ -466,14 +445,11 @@ defineExpose({ reload })
         </div>
       </Transition>
 
-      <!-- 助手浮窗:压在应用下方,不与 iframe 抢高度(应用要能一直看得见) -->
-      <div v-if="assistantOpen && assistantContext" class="app-preview__assistant">
-        <AppAssistantPanel
-          :assistant="assistantContext"
-          :visible="assistantOpen"
-          @close="assistantOpen = false"
-        />
-      </div>
+      <!--
+        应用内助手:常驻在应用右下角(圆形气泡),展开成浮卡 —— 对齐 baize 的 AppAssistant,
+        它是 iframe 的兄弟节点,不需要顶栏开关。没有助手时组件自己什么都不渲染。
+      -->
+      <AppAssistantPanel :assistant="assistantContext" />
     </div>
 
     <!-- 分享:v-if 而不是 v-show,配合 app-modal 过渡(项目统一的弹层动效) -->
@@ -784,23 +760,6 @@ defineExpose({ reload })
   background: #ffffff;
 }
 
-/*
-  助手浮窗:压在 iframe 之上、贴底,高度取面板的 62%。
-  刻意不做成「切换标签」:使用者要一边看应用一边问助手,切走就看不到页面了。
-*/
-.app-preview__assistant {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 62%;
-  min-height: 220px;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-elevated, #ffffff);
-  box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.12);
-}
 
 .app-preview__loading,
 .app-preview__error {
