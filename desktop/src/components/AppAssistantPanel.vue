@@ -1,7 +1,8 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChatBody, MessageInput, WorkspaceDrawer, toast } from '@agenthub-cloud/ui'
 import { useChatRun } from '../composables/useChatRun'
+import { useFloatingWindow } from '../composables/useFloatingWindow'
 import { assistantClientTools } from '../lib/chatClient'
 import { listSession } from '../api/session'
 import { genId } from '../utils/id'
@@ -10,16 +11,14 @@ import { genId } from '../utils/id'
  * 应用内助手 —— **浮在应用页面上**,不是侧栏里的一块。
  *
  * <p>形态对齐 baize 的 `AppAssistant`:它是 iframe 的兄弟节点,只要应用配了助手就常驻,
- * 不需要在顶栏放一个开关。折叠时是一个圆形气泡,展开是压在应用右下角的卡片。
+ * 不需要在顶栏放一个开关。折叠时是一个圆形气泡,展开是压在应用右下角的**浮窗**。
  *
- * <p>协议与聊天 UI 都来自私有包(`@agenthub-cloud/chat` / `@agenthub-cloud/ui`),
- * 这里只做端内组装 —— 与 CLAUDE.md 的「协议/UI 变更改包发版,不要在端内重写」一致。
+ * <p>浮窗可**拖动 / 缩放 / 双击头部最大化**(见 useFloatingWindow)。空间面板不再以
+ * 全屏浮层打开 —— 那种形态会盖住应用且无法拖动;现在它是卡片内的一块,复用了 ChatView
+ * 已有的 `:deep(.ws-drawer)` 停靠写法。
  *
- * <p>助手上文由 `openApp` 下发(`assistant`: agentId / projectId / sessionType)。
- * **会话按运行项目隔离**:同一使用者在这个应用下的历史会话都在 `projectId` 里,
- * 与主聊天、与别人的助手完全分开。
- *
- * <p>不做技能/知识库/模型选择器:助手是应用固定的一个智能体。
+ * <p>协议与聊天 UI 都来自私有包,这里只做端内组装 —— 与 CLAUDE.md 的
+ * 「协议/UI 变更改包发版,不要在端内重写」一致。
  */
 const props = defineProps({
   /** openApp 下发的助手上文;null 表示该应用没有助手,组件不渲染 */
@@ -27,17 +26,20 @@ const props = defineProps({
 })
 
 const run = useChatRun({ clientTools: assistantClientTools })
+const cardRef = ref(null)
 const sessionId = ref('')
 const bodyRef = ref(null)
 const ready = ref(false)
 
 /** 展开/折叠(组件自己管,父级不需要开关) */
 const open = ref(false)
-/** 该运行项目下的历史会话(按更新时间倒序) */
+/** 该运行项目下的历史会话 */
 const history = ref([])
 const historyOpen = ref(false)
-/** 空间抽屉:助手自己的运行工作区 */
+/** 空间面板:助手自己的运行工作区,在卡片内展开 */
 const spaceOpen = ref(false)
+
+const win = useFloatingWindow({ initialWidth: 360, initialHeight: 540 })
 
 const turns = run.turns
 const streaming = computed(() => run.status.value === 'streaming')
@@ -67,9 +69,8 @@ async function loadHistory() {
 /**
  * 解析会话:复用该运行项目下最近的会话;没有就开一个新的。
  *
- * <p>只按 projectId 过滤,**不按 sessionType**:后端 /ai/chat/run 目前没有接收
- * sessionType 的字段(建会话时传的是 null,落库是默认的 chat),按它过滤会永远查不到。
- * 这不影响正确性:运行项目是助手专用的,projectId 本身就是隔离边界。
+ * <p>只按 projectId 过滤:后端 /ai/chat/run 目前没有接收 sessionType 的字段,
+ * 按它过滤会永远查不到。运行项目是助手专用的,projectId 本身就是隔离边界。
  */
 async function resolveSession() {
   const ctx = props.assistant
@@ -117,6 +118,7 @@ async function switchSession(id) {
 /** 新开一段对话(历史仍在这个运行项目里) */
 async function newSession() {
   historyOpen.value = false
+  spaceOpen.value = false
   run.detach()
   sessionId.value = genId()
   ready.value = false
@@ -129,12 +131,10 @@ async function newSession() {
   void loadHistory()
 }
 
-/** 历史条目文案:没标题的给个可辨认的占位 */
 function historyLabel(row) {
   return (row?.title || '').trim() || '未命名对话'
 }
 
-/** 时间只到分钟,够用来辨认「哪一次」 */
 function historyTime(row) {
   const raw = row?.updateTime || row?.createTime
   if (!raw) return ''
@@ -148,7 +148,6 @@ async function send(data) {
   if (!text.trim()) return
   await run.send(text, {
     sessionId: sessionId.value,
-    // 应用助手是固定的:不接受使用者切换,也不带技能/知识库
     agentId: props.assistant.agentId,
     projectId: props.assistant.projectId,
     message: text,
@@ -158,10 +157,30 @@ async function send(data) {
   bodyRef.value?.scrollToBottom?.(true)
 }
 
-// 换应用/换助手 → 收起并重新解析(对齐 baize 的 scopeKey = appId:mode:epoch 语义)
+/** 双击头部最大化 / 还原 */
+function onHeaderDoubleClick() {
+  win.toggleMaximize()
+}
+
+/** Esc:先退空间,再收起浮窗 */
+function onKeydown(event) {
+  if (event.key !== 'Escape' || !open.value) return
+  if (spaceOpen.value) {
+    spaceOpen.value = false
+    return
+  }
+  open.value = false
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+
+// 换应用/换助手 → 收起、复位几何并重新解析(对齐 baize 的 scopeKey 语义)
 watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) => {
   open.value = false
   historyOpen.value = false
+  spaceOpen.value = false
+  win.reset()
   if (agentId) {
     void resolveSession()
   } else {
@@ -173,10 +192,23 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 
 <template>
   <div v-if="assistant" class="in-app-assistant">
-    <!-- 展开:压在应用右下角的卡片 -->
+    <!-- 展开:可拖动/缩放的浮窗 -->
     <Transition name="ia-pop">
-      <section v-if="open" class="ia-card" role="dialog" aria-label="应用助手">
-        <header class="ia-card__head">
+      <section
+        v-if="open"
+        ref="cardRef"
+        class="ia-card"
+        :class="{ 'is-max': win.maximized.value }"
+        :style="win.style.value"
+        role="dialog"
+        aria-label="应用助手"
+      >
+        <header
+          class="ia-card__head"
+          title="拖动可移动,双击最大化"
+          @pointerdown="win.onHeaderPointerDown($event, cardRef)"
+          @dblclick="onHeaderDoubleClick"
+        >
           <span class="ia-card__emoji" aria-hidden="true">{{ emoji }}</span>
           <span class="ia-card__name" :title="title">{{ title }}</span>
 
@@ -186,7 +218,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
               <path d="M12 7v5l3 2"/>
             </svg>
           </button>
-          <button type="button" class="ia-icon" title="空间:生成的文件都在这里" aria-label="空间" @click="spaceOpen = true">
+          <button type="button" class="ia-icon" :class="{ 'is-on': spaceOpen }" title="空间:生成的文件都在这里" aria-label="空间" @click="spaceOpen = !spaceOpen">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
             </svg>
@@ -194,6 +226,14 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
           <button type="button" class="ia-icon" title="新对话" aria-label="新对话" @click="newSession">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 5v14M5 12h14"/>
+            </svg>
+          </button>
+          <button type="button" class="ia-icon" :title="win.maximized.value ? '还原' : '最大化'" :aria-label="win.maximized.value ? '还原' : '最大化'" @click="win.toggleMaximize">
+            <svg v-if="!win.maximized.value" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/>
+            </svg>
+            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>
             </svg>
           </button>
           <button type="button" class="ia-icon" title="收起" aria-label="收起" @click="open = false">
@@ -246,6 +286,26 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
             @stop="run.abort"
           />
         </footer>
+
+        <!-- 空间:在卡片内展开,不再以全屏浮层盖住应用 -->
+        <div v-if="spaceOpen" class="ia-workspace">
+          <WorkspaceDrawer
+            :visible="spaceOpen"
+            :session-id="sessionId"
+            :session-persisted="true"
+            :project-id="spaceProjectId"
+            @close="spaceOpen = false"
+          />
+        </div>
+
+        <!-- 右下角缩放把手 -->
+        <span
+          v-if="!win.maximized.value"
+          class="ia-resize"
+          title="拖动调整大小"
+          aria-hidden="true"
+          @pointerdown="win.onResizePointerDown($event, cardRef)"
+        ></span>
       </section>
     </Transition>
 
@@ -263,36 +323,24 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         <span v-if="streaming" class="ia-fab__ping" aria-hidden="true"></span>
       </button>
     </Transition>
-
-    <!-- 助手自己的运行空间:生成的文件、截图都在这里 -->
-    <WorkspaceDrawer
-      :visible="spaceOpen"
-      :session-id="sessionId"
-      :session-persisted="true"
-      :project-id="spaceProjectId"
-      @close="spaceOpen = false"
-    />
   </div>
 </template>
 
 <style scoped lang="scss">
-/* 容器只占右下角:不挡应用,也不参与应用布局 */
 .in-app-assistant {
   position: absolute;
-  right: 12px;
-  bottom: 12px;
+  inset: 0;
   z-index: 6;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-  /* 从右下角展开,视觉上像是从气泡里长出来 */
+  pointer-events: none;
   transform-origin: bottom right;
 }
 
 /* ---------- 折叠态:圆形气泡 ---------- */
 .ia-fab {
-  position: relative;
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  pointer-events: auto;
   width: 46px;
   height: 46px;
   display: inline-flex;
@@ -314,9 +362,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
     box-shadow: 0 10px 26px rgba(37, 99, 235, 0.42);
   }
 
-  &:active {
-    transform: scale(0.95);
-  }
+  &:active { transform: scale(0.95); }
 
   &:focus-visible {
     outline: 2px solid var(--accent, #2563eb);
@@ -324,12 +370,9 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   }
 }
 
-.ia-fab__emoji {
-  font-size: 20px;
-  line-height: 1;
-}
+.ia-fab__emoji { font-size: 20px; line-height: 1; }
 
-/* 生成中:气泡外扩散一圈,提示「它在干活」 */
+/* 生成中:气泡外扩散一圈 */
 .ia-fab__ping {
   position: absolute;
   inset: -4px;
@@ -346,11 +389,10 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   100% { opacity: 0; transform: scale(1.25); }
 }
 
-/* ---------- 展开态:浮卡 ---------- */
+/* ---------- 展开态:浮窗 ---------- */
 .ia-card {
-  width: min(360px, calc(100vw - 340px));
-  min-width: 280px;
-  height: min(540px, 70vh);
+  position: absolute;
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -358,25 +400,33 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   border: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
   background: var(--ai-sheet-bg, #ffffff);
   box-shadow: 0 20px 52px rgba(15, 23, 42, 0.26), var(--shadow-card, 0 1px 3px rgba(30, 64, 175, 0.06));
+  /* 拖动/缩放时不做 transition,否则跟手性很差 */
+  transition: box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
+
+  &.is-max { border-radius: 0; }
 }
 
 .ia-card__head {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding: 8px 8px 8px 12px;
   border-bottom: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+
+  /* 按钮上不要显示移动光标 */
+  .ia-icon { cursor: pointer; }
 }
 
-.ia-card__emoji {
-  font-size: 15px;
-  line-height: 1;
-}
+.ia-card__emoji { font-size: 15px; line-height: 1; }
 
 .ia-card__name {
   flex: 1;
   min-width: 0;
+  padding-right: 4px;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ai-text, #0f172a);
@@ -397,7 +447,6 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   border-radius: var(--radius-sm, 8px);
   background: transparent;
   color: var(--ai-text3, #64748b);
-  cursor: pointer;
   transition:
     background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
     color var(--duration-fast, 140ms) var(--ease-out, ease-out);
@@ -409,21 +458,50 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
     color: var(--accent, #2563eb);
   }
 
+  &.is-on {
+    background: var(--accent-weak, rgba(37, 99, 235, 0.1));
+    color: var(--accent, #2563eb);
+  }
+
   &:focus-visible {
     outline: 2px solid var(--accent, #2563eb);
     outline-offset: 1px;
   }
 }
 
-.ia-card__body {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
+.ia-card__body { flex: 1; min-height: 0; overflow: hidden; }
 
 .ia-card__foot {
   flex: none;
   border-top: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
+}
+
+/* 空间:铺满卡片(在 info 层之下,不盖住头部按钮) */
+.ia-workspace {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 43px;
+  bottom: 0;
+  z-index: 3;
+  background: var(--ai-sheet-bg, #ffffff);
+
+  /* 包内抽屉是「固定浮层 + 遮罩」的形态:这里把它改成卡片内的一块,
+     与 ChatView 里把工作区抽屉停靠进侧栏的写法保持一致(包升级后类名若变,
+     最差退化回浮层,不影响功能)。 */
+  :deep(.ws-drawer) {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    transform: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    z-index: auto !important;
+  }
+
+  :deep(.ws-drawer-mask) { display: none !important; }
 }
 
 /* ---------- 历史对话 ---------- */
@@ -457,10 +535,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   transition: background-color var(--duration-fast, 140ms) var(--ease-out, ease-out);
 
   &:hover { background: var(--ai-hover, rgba(37, 99, 235, 0.06)); }
-
-  &.is-current {
-    background: var(--accent-weak, rgba(37, 99, 235, 0.1));
-  }
+  &.is-current { background: var(--accent-weak, rgba(37, 99, 235, 0.1)); }
 }
 
 .ia-history__title {
@@ -473,10 +548,27 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   color: var(--ai-text, #0f172a);
 }
 
-.ia-history__time {
-  flex: none;
-  font-size: 11px;
-  color: var(--ai-text3, #94a3b8);
+.ia-history__time { flex: none; font-size: 11px; color: var(--ai-text3, #94a3b8); }
+
+/* ---------- 缩放把手 ---------- */
+.ia-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  z-index: 4;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(
+    135deg,
+    transparent 0 52%,
+    var(--ai-border-3, rgba(30, 64, 175, 0.28)) 52% 60%,
+    transparent 60% 72%,
+    var(--ai-border-3, rgba(30, 64, 175, 0.28)) 72% 80%,
+    transparent 80%
+  );
+  border-bottom-right-radius: var(--radius-xl, 20px);
 }
 
 /* ---------- 动效:从气泡位置展开 ---------- */
