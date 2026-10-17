@@ -373,30 +373,59 @@ async function remove(row) {
 }
 
 .ia-hist__group-title {
+  /* 吸顶:列表滚起来以后「今天/昨天」还在,不然分组信息全靠记忆 */
+  position: sticky;
+  top: 0;
+  z-index: 1;
   margin: 0;
   padding: 8px 12px 4px;
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--ai-text3, #94a3b8);
+  background: var(--ai-sheet-bg, #ffffff);
 }
 
 .ia-hist__row {
+  position: relative;
   display: flex;
   align-items: center;
   border-radius: 0;
-  transition: background-color var(--duration-fast, 140ms) var(--ease-out, ease-out);
+  transition: background-color 150ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1));
 
-  &:hover { background: var(--ai-hover, rgba(37, 99, 235, 0.06)); }
+  /* 左侧强调条:当前会话常驻,hover 时淡出一半 —— 比整行变色更轻 */
+  &::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    border-radius: 0 2px 2px 0;
+    background: var(--accent, #2563eb);
+    opacity: 0;
+    transform: scaleY(0.4);
+    transition:
+      opacity 150ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)),
+      transform 200ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1));
+  }
+
+  &:hover {
+    background: var(--ai-hover, rgba(37, 99, 235, 0.06));
+
+    &::before { opacity: 0.45; transform: scaleY(1); }
+  }
 
   &.is-current {
     background: var(--accent-weak, rgba(37, 99, 235, 0.1));
-    box-shadow: inset 2px 0 0 var(--accent, #2563eb);
+
+    &::before { opacity: 1; transform: scaleY(1); }
   }
 
   /* 鼠标在行上才露出删除,避免每行都挂个红叉 */
-  .ia-hist__del { opacity: 0; }
-  &:hover .ia-hist__del { opacity: 1; }
+  .ia-hist__del { opacity: 0; transform: translateX(3px); }
+  &:hover .ia-hist__del,
+  &:focus-within .ia-hist__del { opacity: 1; transform: none; }
 }
 
 .ia-hist__item {
@@ -445,7 +474,8 @@ async function remove(row) {
   transition:
     background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
     color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    opacity var(--duration-fast, 140ms) var(--ease-out, ease-out);
+    opacity 150ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)),
+    transform 150ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1));
 
   svg { width: 13px; height: 13px; }
 
@@ -467,9 +497,15 @@ async function remove(row) {
   text-align: center;
 }
 
+@keyframes ia-hist-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
 .ia-hist__empty {
   padding: 40px 20px;
   text-align: center;
+  animation: ia-hist-rise 320ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) backwards;
 }
 
 .ia-hist__empty-title {

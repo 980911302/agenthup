@@ -577,8 +577,8 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 
 <template>
   <div v-if="assistant" class="in-app-assistant">
-    <!-- 展开:可拖动/缩放的浮窗 -->
-    <Transition name="ia-pop">
+    <!-- 展开:可拖动/缩放的浮窗(appear:第一次点开也要有入场,否则是硬切) -->
+    <Transition name="ia-pop" appear>
       <section
         v-if="everOpened"
         v-show="open"
@@ -601,7 +601,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
               <circle cx="3" cy="13" r="1.2"/><circle cx="7" cy="13" r="1.2"/>
             </svg>
           </span>
-          <span class="ia-avatar" aria-hidden="true">
+          <span class="ia-avatar" :class="{ 'is-streaming': streaming }" aria-hidden="true">
             <img v-if="avatarImage" :src="avatarImage" alt="" />
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 8V4H8"/>
@@ -630,6 +630,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
               <path d="M12 5v14M5 12h14"/>
             </svg>
           </button>
+          <span class="ia-head__sep" aria-hidden="true"></span>
           <button type="button" class="ia-icon" :title="win.maximized.value ? '还原' : '最大化'" :aria-label="win.maximized.value ? '还原' : '最大化'" @click="win.toggleMaximize">
             <svg v-if="!win.maximized.value" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/>
@@ -646,15 +647,17 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         </header>
 
         <!-- 历史对话:独立页面,盖住卡片内容(缩放手柄 z-index 更高,仍可拉) -->
-        <AppAssistantHistory
-          v-if="historyOpen"
-          :project-id="spaceProjectId"
-          :current-session-id="sessionId"
-          @back="historyOpen = false"
-          @select="switchSession"
-          @new-session="newSession"
-          @removed="onHistoryRemoved"
-        />
+        <Transition name="ia-page">
+          <AppAssistantHistory
+            v-if="historyOpen"
+            :project-id="spaceProjectId"
+            :current-session-id="sessionId"
+            @back="historyOpen = false"
+            @select="switchSession"
+            @new-session="newSession"
+            @removed="onHistoryRemoved"
+          />
+        </Transition>
 
         <div class="ia-card__body">
           <ChatBody
@@ -683,13 +686,14 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
                   </svg>
                 </span>
                 <p class="ia-empty__title">我是这个应用的助手</p>
-                <p class="ia-empty__hint">可以帮你查应用里的数据、操作当前页面、在工作区里整理文件</p>
+                <p class="ia-empty__hint">查应用数据、操作当前页面、整理工作区文件</p>
                 <div class="ia-empty__prompts">
                   <button
-                    v-for="prompt in emptyPrompts"
+                    v-for="(prompt, index) in emptyPrompts"
                     :key="prompt"
                     type="button"
                     class="ia-empty__prompt"
+                    :style="{ '--ia-i': index }"
                     @click="send(prompt)"
                   >{{ prompt }}</button>
                 </div>
@@ -721,15 +725,17 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         </footer>
 
         <!-- 空间:在卡片内展开,不再以全屏浮层盖住应用 -->
-        <div v-if="spaceOpen" class="ia-workspace">
+        <Transition name="ia-page-up">
+          <div v-if="spaceOpen" class="ia-workspace">
           <WorkspaceDrawer
             :visible="spaceOpen"
             :session-id="sessionId"
             :session-persisted="true"
             :project-id="spaceProjectId"
-            @close="spaceOpen = false"
-          />
-        </div>
+              @close="spaceOpen = false"
+            />
+          </div>
+        </Transition>
 
         <!-- 四边 + 四角都能拉(窗口该有的手感);se 上保留可见斜纹作为提示 -->
         <template v-if="!win.maximized.value">
@@ -751,7 +757,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
     </Transition>
 
     <!-- 折叠:圆形气泡(常驻,和 baize 一样不需要顶栏开关) -->
-    <Transition name="ia-pop">
+    <Transition name="ia-fab">
       <button
         v-if="!open"
         ref="fabRef"
@@ -786,6 +792,12 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   z-index: 6;
   pointer-events: none;
   transform-origin: bottom right;
+
+  /* 这一块的动效节奏:统一从这里取,别在各处散写 duration */
+  --ia-ease: var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1));
+  --ia-ease-bounce: var(--ease-bounce, cubic-bezier(0.34, 1.56, 0.64, 1));
+  --ia-dur-pop: 200ms;
+  --ia-dur-out: 120ms;
 }
 
 /* ---------- 折叠态:圆形气泡 ---------- */
@@ -811,18 +823,17 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
     radial-gradient(120% 120% at 30% 18%, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 58%),
     var(--accent-gradient, linear-gradient(135deg, #3b82f6 0%, #2563eb 100%));
   color: #ffffff;
-  cursor: pointer;
   box-shadow:
     0 10px 24px rgba(37, 99, 235, 0.34),
     0 2px 6px rgba(15, 23, 42, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.3);
   transition:
-    transform var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
+    transform 220ms var(--ia-ease-bounce),
+    box-shadow 160ms var(--ia-ease);
 
   &:hover {
-    transform: translateY(-1px) scale(1.05);
-    box-shadow: 0 10px 26px rgba(37, 99, 235, 0.42);
+    transform: translateY(-2px) scale(1.04);
+    box-shadow: 0 14px 30px rgba(37, 99, 235, 0.4);
   }
 
   &:active { transform: scale(0.95); }
@@ -837,12 +848,25 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: transform 220ms var(--ia-ease-bounce);
 
   svg {
     width: 19px;
     height: 19px;
     display: block;
   }
+
+  /* hover 时图标轻轻抬头(不是整块缩放,细节感更足) */
+  .ia-fab:hover & { transform: translateY(-1px) rotate(-6deg); }
+
+  /* 生成中:图标自己呼吸一下,和外面的扩散圈呼应
+     (:has 不支持时退化——只是没有呼吸,不影响任何功能) */
+  .ia-fab:has(.ia-fab__ping) & { animation: ia-breathe 2.2s var(--ia-ease) infinite; }
+}
+
+@keyframes ia-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.07); }
 }
 
 .ia-fab__text {
@@ -881,6 +905,8 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   border: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
   background: var(--ai-sheet-bg, #ffffff);
   box-shadow: 0 20px 52px rgba(15, 23, 42, 0.26), var(--shadow-card, 0 1px 3px rgba(30, 64, 175, 0.06));
+  /* 进出场从右下角(气泡所在处)长出来,而不是从中心放大 */
+  transform-origin: 100% 100%;
   /* 拖动/缩放时不做 transition,否则跟手性很差 */
   transition: box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
 
@@ -891,6 +917,14 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   container-type: size;
 
   &.is-max { border-radius: 0; }
+
+  /* 深色下纯黑投影几乎看不见,补一圈 1px 内高光把边界拉出来 */
+  [data-theme='dark'] & {
+    box-shadow:
+      0 24px 56px rgba(0, 0, 0, 0.62),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      var(--shadow-card, 0 1px 3px rgba(0, 0, 0, 0.4));
+  }
 
   /**
    * 拖动/缩放期间的开销收敛。
@@ -947,6 +981,7 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 }
 
 .ia-avatar {
+  position: relative;
   flex: none;
   width: 22px;
   height: 22px;
@@ -975,6 +1010,87 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
     border-radius: 7px;
     display: block;
   }
+
+  /* 生成中:头像外圈一圈呼吸环(头部只有一个静态标题,这是最轻的「它在干活」暗示) */
+  &.is-streaming::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border-radius: 9px;
+    border: 1.5px solid var(--accent, #2563eb);
+    opacity: 0;
+    animation: ia-avatar-pulse 1.5s var(--ia-ease) infinite;
+    pointer-events: none;
+  }
+}
+
+@keyframes ia-avatar-pulse {
+  0% { opacity: 0.5; transform: scale(0.94); }
+  70% { opacity: 0; transform: scale(1.16); }
+  100% { opacity: 0; transform: scale(1.16); }
+}
+
+/**
+ * 窄卡片(≤340px)时把头部收紧:图标 26→24、间距 4→3、分隔线内缩。
+ * 卡片本身就是 size container(见 .ia-card 的 container-type),
+ * 所以能用容器查询跟着「用户拉成多宽」变,而不是跟视口变。
+ */
+@container (max-height: 430px) {
+  .ia-empty { padding: 12px 14px; }
+
+  .ia-empty__mark {
+    width: 32px;
+    height: 32px;
+    margin-bottom: 6px;
+
+    svg { width: 17px; height: 17px; }
+  }
+
+  .ia-empty__title { margin-bottom: 2px; font-size: 12.5px; }
+
+  .ia-empty__hint { margin-bottom: 8px; font-size: 11px; }
+
+  .ia-empty__prompts { gap: 5px; }
+
+  .ia-empty__prompt { padding-top: 6px; padding-bottom: 6px; }
+}
+
+/* 更矮(≤380px 高)时优先级让步:提示语先让位,保住「标题 + 三条建议」不被裁掉 */
+@container (max-height: 380px) {
+  .ia-empty__hint { display: none; }
+
+  .ia-empty__mark {
+    width: 28px;
+    height: 28px;
+    margin-bottom: 5px;
+
+    svg { width: 15px; height: 15px; }
+  }
+
+  .ia-empty__prompts { gap: 4px; }
+}
+
+@container (max-width: 340px) {
+  .ia-card__head { gap: 3px; padding-right: 6px; }
+
+  .ia-icon {
+    width: 24px;
+    height: 24px;
+
+    svg { width: 14px; height: 14px; }
+  }
+
+  .ia-head__sep { margin: 0 1px; }
+}
+
+/* 内容操作(历史/空间/新对话)与窗口操作(最大化/收起)之间的一条淡分隔 */
+.ia-head__sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  border-radius: 1px;
+  background: var(--ai-border-2, rgba(30, 64, 175, 0.12));
 }
 
 .ia-card__name {
@@ -1003,9 +1119,13 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   color: var(--ai-text3, #64748b);
   transition:
     background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    color var(--duration-fast, 140ms) var(--ease-out, ease-out);
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform 130ms var(--ia-ease);
 
   svg { width: 15px; height: 15px; }
+
+  /* 按压给一点点回弹:纯色块按钮没有这个就会显得「按不到」 */
+  &:active { transform: scale(0.9); }
 
   &:hover {
     background: var(--ai-hover, rgba(37, 99, 235, 0.06));
@@ -1036,6 +1156,22 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
     flex: 1;
     min-height: 0;
     overscroll-behavior: contain;
+
+    /* 默认滚动条又粗又亮,是这一块「不够精致」最明显的地方。
+       走 webkit 伪元素(桌面端是 Chrome/Electron),不写 scrollbar-width ——
+       两者同时写会让伪元素样式失效。 */
+    &::-webkit-scrollbar { width: 8px; height: 8px; }
+    &::-webkit-scrollbar-track { background: transparent; }
+    &::-webkit-scrollbar-thumb {
+      border: 2px solid transparent;
+      border-radius: 999px;
+      background-clip: content-box;
+      background-color: var(--ai-border-3, rgba(30, 64, 175, 0.18));
+      transition: background-color 160ms var(--ia-ease);
+    }
+    &:hover::-webkit-scrollbar-thumb {
+      background-color: var(--ai-text3, #94a3b8);
+    }
   }
 }
 
@@ -1104,9 +1240,19 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 24px 20px;
+  gap: 0;
+  padding: 22px 20px;
   text-align: center;
+}
+
+@keyframes ia-pop-in {
+  from { opacity: 0; transform: scale(0.82); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes ia-rise {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: none; }
 }
 
 .ia-empty__mark {
@@ -1115,7 +1261,9 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   justify-content: center;
   width: 40px;
   height: 40px;
-  margin-bottom: 4px;
+  /* backwards:动画结束后把 transform/opacity 交回元素自身,否则 hover 的位移会被冻住 */
+  animation: ia-pop-in 420ms var(--ia-ease-bounce) backwards;
+  margin-bottom: 10px;
   border-radius: 12px;
   color: #ffffff;
   background:
@@ -1127,17 +1275,22 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 }
 
 .ia-empty__title {
-  margin: 0;
+  margin: 0 0 4px;
   font-size: 13px;
   font-weight: 600;
   color: var(--ai-text, #0f172a);
+  animation: ia-rise 340ms var(--ia-ease) 60ms backwards;
 }
 
 .ia-empty__hint {
-  margin: 0 0 6px;
+  margin: 0 0 14px;
+  max-width: 26ch;
   font-size: 11.5px;
   line-height: 1.7;
   color: var(--ai-text3, #94a3b8);
+  /* 两行时让两行长度接近,不要出现末尾孤字 */
+  text-wrap: pretty;
+  animation: ia-rise 340ms var(--ia-ease) 100ms backwards;
 }
 
 .ia-empty__prompts {
@@ -1149,24 +1302,49 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
 }
 
 .ia-empty__prompt {
-  padding: 7px 11px;
+  position: relative;
+  padding: 8px 26px 8px 12px;
   border: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
-  border-radius: var(--radius-sm, 8px);
-  background: var(--ai-card-off, #f7faff);
+  border-radius: 10px;
+  background: var(--ai-sheet-bg, #ffffff);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   font-size: 12px;
-  color: var(--ai-text2, #475569);
+  font-weight: 500;
+  color: var(--ai-text, #0f172a);
   text-align: left;
   cursor: pointer;
+  /* 依次错峰出现(0/45/90ms),像三条建议被一条条摆上来 */
+  animation: ia-rise 320ms var(--ia-ease) calc(140ms + var(--ia-i, 0) * 45ms) backwards;
   transition:
     background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
     border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    color var(--duration-fast, 140ms) var(--ease-out, ease-out);
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform 160ms var(--ia-ease);
+
+  /* 右侧箭头:平时藏起来,hover 时轻轻推出来 */
+  &::after {
+    content: '→';
+    position: absolute;
+    top: 50%;
+    right: 10px;
+    font-size: 11px;
+    color: currentColor;
+    opacity: 0.28;
+    transform: translate(0, -50%);
+    transition: opacity 160ms var(--ia-ease), transform 160ms var(--ia-ease);
+  }
 
   &:hover {
     background: var(--accent-weak, rgba(37, 99, 235, 0.1));
     border-color: var(--accent-border, rgba(37, 99, 235, 0.28));
     color: var(--accent, #2563eb);
+    transform: translateX(2px);
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.14);
+
+    &::after { opacity: 0.85; transform: translate(2px, -50%); }
   }
+
+  &:active { transform: translateX(1px) scale(0.995); }
 }
 
 /* ---------- 缩放把手 ---------- */
@@ -1214,18 +1392,115 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
   }
 }
 
-/* ---------- 动效:从气泡位置展开 ---------- */
-.ia-pop-enter-active,
-.ia-pop-leave-active {
+/* ============================================================
+   动效
+   节奏统一走 --ia-dur-* / --ia-ease*:
+   打开慢一点、带一点回弹(bounce),关闭更快、干脆(ease-out)。
+   关闭比打开快是「不拖沓」的关键 —— 两者同速会显得迟钝。
+   ============================================================ */
+
+/* 卡片:从右下角(气泡所在处)长出来 */
+.ia-pop-enter-active {
   transition:
-    opacity var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    transform var(--duration-fast, 160ms) var(--ease-out, ease-out);
+    opacity 160ms var(--ia-ease),
+    transform var(--ia-dur-pop) var(--ia-ease-bounce);
+  will-change: transform, opacity;
 }
 
-.ia-pop-enter-from,
+.ia-pop-leave-active {
+  transition:
+    opacity var(--ia-dur-out) var(--ia-ease),
+    transform var(--ia-dur-out) var(--ia-ease);
+}
+
+.ia-pop-enter-from {
+  opacity: 0;
+  transform: scale(0.965) translateY(8px);
+}
+
 .ia-pop-leave-to {
   opacity: 0;
+  transform: scale(0.985) translateY(4px);
+}
+
+/* 气泡:弹回来(卡片收起时它才出现,所以更像「收进气泡」) */
+.ia-fab-enter-active {
+  transition:
+    opacity 150ms var(--ia-ease),
+    transform var(--ia-dur-pop) var(--ia-ease-bounce);
+}
+
+.ia-fab-leave-active {
+  transition:
+    opacity 100ms var(--ia-ease),
+    transform 100ms var(--ia-ease);
+}
+
+.ia-fab-enter-from {
+  opacity: 0;
+  transform: scale(0.72);
+}
+
+.ia-fab-leave-to {
+  opacity: 0;
+  transform: scale(0.86);
+}
+
+/* 历史页:从右侧推进来(它是「翻到另一页」,不是弹层) */
+.ia-page-enter-active {
+  transition:
+    opacity 150ms var(--ia-ease),
+    transform 190ms var(--ia-ease);
+}
+
+.ia-page-leave-active {
+  transition:
+    opacity 110ms var(--ia-ease),
+    transform 110ms var(--ia-ease);
+}
+
+.ia-page-enter-from {
+  opacity: 0;
+  transform: translateX(12px);
+}
+
+.ia-page-leave-to {
+  opacity: 0;
+  transform: translateX(6px);
+}
+
+/* 空间面板:从下沿升起来 */
+.ia-page-up-enter-active {
+  transition:
+    opacity 150ms var(--ia-ease),
+    transform 190ms var(--ia-ease);
+}
+
+.ia-page-up-leave-active {
+  transition:
+    opacity 110ms var(--ia-ease),
+    transform 110ms var(--ia-ease);
+}
+
+.ia-page-up-enter-from {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
+.ia-page-up-leave-to {
+  opacity: 0;
   transform: translateY(6px);
+}
+
+/* 晕动症:一律几乎不动(功能不变,只是没有位移/缩放/呼吸) */
+@media (prefers-reduced-motion: reduce) {
+  .in-app-assistant *,
+  .in-app-assistant *::before,
+  .in-app-assistant *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
 }
 </style>
 
