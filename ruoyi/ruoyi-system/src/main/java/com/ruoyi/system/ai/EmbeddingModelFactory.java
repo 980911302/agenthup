@@ -55,7 +55,7 @@ public class EmbeddingModelFactory
     private final ConcurrentMap<String, EmbeddingModel> cache = new ConcurrentHashMap<>();
 
     /**
-     * 连接超时秒数。字段默认值与 @Value 兜底保持一致(沿用 ContextCleaner 那条既有约定),
+     * 连接超时秒数。字段默认值与 @Value 兜底保持一致(本项目既有约定,见 ToolPreservePolicy),
      * 直接 new 出来时不会静默退回「无超时」。
      */
     @Value("${ai.embedding.connect-timeout-seconds:5}")
@@ -175,7 +175,7 @@ public class EmbeddingModelFactory
      * 四轮对话就能把整个实例的对话能力堵死,且取消也救不回来(线程根本没在等信号)。
      * 实测过一次:插件侧表现为发消息完全没反应,连新会话的"你好"都排不上号。
      *
-     * <p>包级可见:单测直接断言"重试次数有界"这条线(沿用 ContextCleaner#triggerThreshold 的做法)。
+     * <p>包级可见:单测直接断言"重试次数有界"这条线(沿用 AgentToolLoop#rebuildAfterCompact 的做法)。
      */
     RetryTemplate retryTemplate()
     {

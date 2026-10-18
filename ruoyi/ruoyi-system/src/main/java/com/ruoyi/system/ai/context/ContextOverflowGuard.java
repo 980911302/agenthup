@@ -30,15 +30,15 @@ public class ContextOverflowGuard
     private TokenEstimator tokenEstimator;
 
     /**
-     * 只为共用「永不清理」的工具名单({@code ai.chat.context.clean.exclude-tools},默认 loadSkill)。
+     * 只为共用「永不精简」的工具名单({@code ai.chat.context.preserve-tools},默认 loadSkill)。
      *
-     * <p>三层上下文控制必须认同一份名单:清理层跳过它、压缩层原文保留它,
-     * 兜底层却整轮丢掉,等于前两层白做 —— 模型仍会落进「以为自己加载过技能、规则却没了」。
+     * <p>两层上下文控制必须认同一份名单:压缩层原文保留它,兜底层却整轮丢掉,
+     * 等于前一层白做 —— 模型仍会落进「以为自己加载过技能、规则却没了」。
      *
      * <p>required=false:裸 new 的单测实例退化成「没有豁免工具」,即旧行为。
      */
     @Autowired(required = false)
-    private ContextCleaner contextCleaner;
+    private ToolPreservePolicy preservePolicy;
 
     /** 最近一次裁剪快照;ThreadLocal 保证并发会话互不覆盖。 */
     private final ThreadLocal<TrimStats> lastStats = new ThreadLocal<>();
@@ -164,10 +164,21 @@ public class ContextOverflowGuard
         return false;
     }
 
-    /** 与清理层共用的「永不清理」工具名单;未注入 cleaner 时退化成空集(旧行为)。 */
+    /** 与压缩层共用的「永不精简」工具名单;未注入时退化成空集(旧行为)。 */
     private Set<String> preservedToolNames()
     {
-        return contextCleaner == null ? Set.of() : contextCleaner.excludedToolNames();
+        return preservePolicy == null ? Set.of() : preservePolicy.preservedToolNames();
+    }
+
+    /**
+     * 估算一组消息的 token —— 对外唯一的估算口径。
+     *
+     * <p>{@code AgentToolLoop} 需要在压缩前后各估一次好记日志。
+     * 与本类内部判定溢出用的是同一个方法,不会出现「日志说没超、guard 说超了」。
+     */
+    public int estimate(List<Message> messages)
+    {
+        return estimateTokens(messages);
     }
 
     private int estimateTokens(List<Message> messages)
@@ -180,7 +191,7 @@ public class ContextOverflowGuard
         return sum;
     }
 
-    /** 与 ContextCleaner 采用相同口径:文本、tool_calls 名称与参数、工具响应。 */
+    /** 口径:文本、tool_calls 名称与参数、工具响应。 */
     private int estimateMessage(Message message)
     {
         int tokens = 0;

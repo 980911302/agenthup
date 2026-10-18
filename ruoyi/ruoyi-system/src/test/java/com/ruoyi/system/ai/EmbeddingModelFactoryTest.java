@@ -57,7 +57,7 @@ class EmbeddingModelFactoryTest
 
     /**
      * 字段默认值要与 @Value 兜底一致 —— 直接 new 出来时不能静默退回"无超时"。
-     * (沿用 ContextCleaner 那条既有约定,不能只改 yml。)
+     * (本项目既有约定,见 ToolPreservePolicy,不能只改 yml。)
      */
     @Test
     void timeoutFields_defaultsMatchValueFallback()

@@ -244,17 +244,17 @@ class ContextCompactorTest extends ChatMessageMapperTestSupport
     }
 
     /**
-     * 压缩不能把已加载的技能规则摘要掉:{@code ContextCleaner} 特意把 loadSkill 列为永不清理,
-     * 压缩层必须认同一条线,否则模型仍以为自己加载过技能、规则却没了(换个入口的同一种行为损坏)。
+     * 压缩不能把已加载的技能规则摘要掉:{@code ToolPreservePolicy} 把 loadSkill 列为永不精简,
+     * 压缩层必须认这条线,否则模型仍以为自己加载过技能、规则却没了。
      * 规则原文由代码直接接在提要后面,不经过摘要模型,压缩前后逐字节一致。
      */
     @Test
     void compact_preservesLoadSkillResultVerbatim() throws Exception
     {
         ContextCompactor compactor = newCompactor(2);
-        ContextCleaner cleaner = new ContextCleaner();
-        setField(cleaner, "excludeToolsConfig", "loadSkill");
-        setField(compactor, "contextCleaner", cleaner);
+        ToolPreservePolicy policy = new ToolPreservePolicy();
+        setField(policy, "preserveToolsConfig", "loadSkill");
+        setField(compactor, "preservePolicy", policy);
         setField(compactor, "preserveToolMaxChars", 12000);
         // 工具消息要跨轮留在上下文里(生产默认),否则 selectVisible 直接把 TOOL 行滤掉,
         // 压缩器根本看不到技能规则,也就谈不上保留
@@ -381,6 +381,257 @@ class ContextCompactorTest extends ChatMessageMapperTestSupport
         }
     }
 
+    /**
+     * 循环内入口:按 inputBudget 自己算线,超了就压。
+     *
+     * <p>这条路是「只做两层」的关键 —— 一个 run 内部就能从 0 涨到超窗口,
+     * 只在轮开始前压一次的话长 run 的中段完全没有收敛机制。
+     */
+    @Test
+    void compactIfNeededInLoop_overThreshold_compacts() throws Exception
+    {
+        ContextCompactor compactor = newCompactor(2);
+        String conv = "s1:80";
+        for (int i = 0; i < 6; i++)
+        {
+            recorder.insert(conv, "s1", 80L, "USER", "问题" + i, "0", 1200);
+            recorder.insert(conv, "s1", 80L, "ASSISTANT", "回答" + i, "0", 1200);
+        }
+        session.commit();
+
+        // inputBudget=10000 → threshold=8000;已累计 14400,超线
+        assertTrue(compactor.compactIfNeededInLoop(conv, "s1", 80L,
+                new StubChatModel("摘要"), 10000, 7L, "qwen-max"));
+        assertNotNull(recorder.latestSummary(conv), "超线就该落 SUMMARY");
+    }
+
+    /** 同样的历史,预算够大就不该压 —— 触发线必须真的跟着 inputBudget 走。 */
+    @Test
+    void compactIfNeededInLoop_budgetLarge_doesNothing() throws Exception
+    {
+        ContextCompactor compactor = newCompactor(2);
+        String conv = "s1:81";
+        for (int i = 0; i < 6; i++)
+        {
+            recorder.insert(conv, "s1", 81L, "USER", "问题" + i, "0", 1200);
+            recorder.insert(conv, "s1", 81L, "ASSISTANT", "回答" + i, "0", 1200);
+        }
+        session.commit();
+
+        // inputBudget=1000000 → threshold=800000,远高于累计的 14400
+        assertFalse(compactor.compactIfNeededInLoop(conv, "s1", 81L,
+                new StubChatModel("摘要"), 1000000, 7L, "qwen-max"));
+        assertNull(recorder.latestSummary(conv));
+    }
+
+    /** in-loop 关掉即退回「只在轮开始前压一次」的旧行为,给灰度与回滚留路。 */
+    @Test
+    void compactIfNeededInLoop_disabled_doesNothing() throws Exception
+    {
+        ContextCompactor compactor = newCompactor(2);
+        setField(compactor, "inLoopEnabled", false);
+        String conv = "s1:82";
+        for (int i = 0; i < 6; i++)
+        {
+            recorder.insert(conv, "s1", 82L, "USER", "问题" + i, "0", 1200);
+            recorder.insert(conv, "s1", 82L, "ASSISTANT", "回答" + i, "0", 1200);
+        }
+        session.commit();
+
+        assertFalse(compactor.compactIfNeededInLoop(conv, "s1", 82L,
+                new StubChatModel("摘要"), 10000, 7L, "qwen-max"));
+        assertNull(recorder.latestSummary(conv), "开关关掉就一条 SUMMARY 都不该有");
+    }
+
+    /**
+     * 子 agent 传进来的 conversationId 是 null(见 SubAgentToolCallback),
+     * 预算没算出来时是 0 —— 两种都不能压,更不能抛。
+     *
+     * <p>inputBudget&lt;=0 若放过去,threshold 会算成 0,任何会话第一轮就被压。
+     */
+    @Test
+    void compactIfNeededInLoop_nullConversationOrZeroBudget_doesNothing() throws Exception
+    {
+        ContextCompactor compactor = newCompactor(2);
+        String conv = "s1:83";
+        for (int i = 0; i < 6; i++)
+        {
+            recorder.insert(conv, "s1", 83L, "USER", "问题" + i, "0", 1200);
+            recorder.insert(conv, "s1", 83L, "ASSISTANT", "回答" + i, "0", 1200);
+        }
+        session.commit();
+
+        assertFalse(compactor.compactIfNeededInLoop(null, "s1", 83L,
+                new StubChatModel("摘要"), 10000, 7L, "qwen-max"), "子 agent 不压缩");
+        assertFalse(compactor.compactIfNeededInLoop(conv, "s1", 83L,
+                new StubChatModel("摘要"), 0, 7L, "qwen-max"), "预算为 0 时不压缩");
+        assertNull(recorder.latestSummary(conv));
+    }
+
+    // —— 提要附录:文件清单 + 增量更新(对标 pi 的 computeFileLists / UPDATE_SUMMARIZATION)——
+
+    /**
+     * 压缩必须留下「这段历史碰过哪些文件」:摘要模型转述十几次工具往返,
+     * 最先丢的就是路径,而写代码的会话里路径是接着干活的唯一抓手。
+     */
+    @Test
+    void compact_appendsFileListsFromToolArgs() throws Exception
+    {
+        ContextCompactor compactor = newCompactor(2);
+        setField(recorder, "toolMessagesInContext", true);
+        String conv = "s1:90";
+        for (int i = 0; i < 6; i++)
+        {
+            recorder.insert(conv, "s1", 90L, "USER", "问题" + i, "0", 1200);
+            recorder.recordToolCall(conv, "s1", 90L, null, "read",
+                    "{\"path\":\"src/Only" + i + ".java\"}", "文件内容", "builtin", 1L, true,
+                    null, "r-" + i, null, null, null, "文件内容");
+            recorder.recordToolCall(conv, "s1", 90L, null, "edit",
+                    "{\"path\":\"src/Changed.java\"}", "ok", "builtin", 1L, true,
+                    null, "e-" + i, null, null, null, "ok");
+            recorder.insert(conv, "s1", 90L, "ASSISTANT", "回答" + i, "0", 1200);
+        }
+        session.commit();
+
+        assertTrue(compactor.compactIfNeeded(conv, "s1", 90L,
+                new StubChatModel("提要正文"), 20000, 5000, 7L, "qwen-max"));
+
+        String summary = recorder.latestSummary(conv).getContent();
+        assertTrue(summary.contains("<read-files>"), summary);
+        assertTrue(summary.contains("src/Only0.java"), "只读过的文件要列出: " + summary);
+        assertTrue(summary.contains("<modified-files>"), summary);
+        assertTrue(summary.contains("src/Changed.java"), "改过的文件要列出: " + summary);
+    }
+
+    /** 提要模板必须真的进提示词:换回自由文本的话「下一步 / 受阻」就又没人填了。 */
+    @Test
+    void compact_promptCarriesStructuredTemplate() throws Exception
+    {
+        ContextCompactor compactor = newCompactor(2);
+        String conv = "s1:91";
+        for (int i = 0; i < 6; i++)
+        {
+            recorder.insert(conv, "s1", 91L, "USER", "问题" + i, "0", 1200);
+            recorder.insert(conv, "s1", 91L, "ASSISTANT", "回答" + i, "0", 1200);
+        }
+        session.commit();
+
+        CapturingChatModel capturing = new CapturingChatModel("<summary>提要</summary>");
+        assertTrue(compactor.compactIfNeeded(conv, "s1", 91L,
+                capturing, 20000, 5000, 7L, "qwen-max"));
+
+        for (String section : List.of("## 目标", "## 约束与偏好", "### 进行中", "## 下一步", "## 关键上下文"))
+        {
+            assertTrue(capturing.lastPrompt.contains(section), "提示词缺少分节 " + section);
+        }
+        assertFalse(capturing.lastPrompt.contains("<previous-summary>"), "第一次压缩没有上一份提要");
+    }
+
+    /**
+     * 第二次压缩必须<b>增量更新</b>而不是从头总结。
+     *
+     * <p>新 SUMMARY 行会顶掉旧的那一份({@code DbChatMemory} 只认最新摘要 + 其后的消息),
+     * 而 {@code selectVisible} 只给出上次压缩点之后的消息 —— 不把上一份交给模型续写,
+     * 第二次压缩就把第一份里的目标、决策、待办整段丢掉。
+     *
+     * <p>同时锁住:交给模型的是上一份的<b>正文</b>,附录(文件清单)不能跟着喂进去,
+     * 否则模型会把清单抄进新提要,代码再拼一次。
+     */
+    @Test
+    void compact_secondPass_sendsPreviousBodyOnly_andAccumulatesFileLists() throws Exception
+    {
+        ContextCompactor compactor = newCompactor(2);
+        setField(recorder, "toolMessagesInContext", true);
+        String conv = "s1:92";
+
+        // 第一次压缩:读过 First.java
+        for (int i = 0; i < 6; i++)
+        {
+            recorder.insert(conv, "s1", 92L, "USER", "问题" + i, "0", 1200);
+            recorder.recordToolCall(conv, "s1", 92L, null, "read",
+                    "{\"path\":\"src/First.java\"}", "内容", "builtin", 1L, true,
+                    null, "a-" + i, null, null, null, "内容");
+            recorder.insert(conv, "s1", 92L, "ASSISTANT", "回答" + i, "0", 1200);
+        }
+        session.commit();
+        assertTrue(compactor.compactIfNeeded(conv, "s1", 92L,
+                new StubChatModel("<summary>第一份提要</summary>"), 20000, 5000, 7L, "qwen-max"));
+        String first = recorder.latestSummary(conv).getContent();
+        assertTrue(first.contains("src/First.java"), first);
+
+        // 第二次压缩:新历史里读过 Second.java
+        for (int i = 0; i < 6; i++)
+        {
+            recorder.insert(conv, "s1", 92L, "USER", "新问题" + i, "0", 1200);
+            recorder.recordToolCall(conv, "s1", 92L, null, "read",
+                    "{\"path\":\"src/Second.java\"}", "内容", "builtin", 1L, true,
+                    null, "b-" + i, null, null, null, "内容");
+            recorder.insert(conv, "s1", 92L, "ASSISTANT", "新回答" + i, "0", 1200);
+        }
+        session.commit();
+
+        CapturingChatModel capturing = new CapturingChatModel("<summary>第二份提要</summary>");
+        assertTrue(compactor.compactIfNeeded(conv, "s1", 92L,
+                capturing, 20000, 5000, 7L, "qwen-max"));
+
+        assertTrue(capturing.lastPrompt.contains("<previous-summary>"), "第二次必须带上一份提要");
+        assertTrue(capturing.lastPrompt.contains("第一份提要"), "带的是上一份的正文");
+        assertFalse(capturing.lastPrompt.contains("<read-files>"),
+                "附录不能跟着喂回模型,否则它会抄进新提要再被代码拼一次");
+
+        String second = recorder.latestSummary(conv).getContent();
+        assertTrue(second.contains("第二份提要"));
+        assertTrue(second.contains("src/First.java"), "文件清单要跨压缩累计: " + second);
+        assertTrue(second.contains("src/Second.java"), second);
+    }
+
+    /**
+     * 技能规则要活过第二次压缩。
+     *
+     * <p>{@code selectVisible} 只返回上次压缩点之后的消息,第二次压缩根本看不到那次
+     * {@code loadSkill} 的行 —— 不从上一份提要里搬过来,规则就永久丢了,
+     * 而模型此后仍以为自己加载过技能。
+     */
+    @Test
+    void compact_secondPass_carriesPreservedSkillRulesForward() throws Exception
+    {
+        ContextCompactor compactor = newCompactor(2);
+        ToolPreservePolicy policy = new ToolPreservePolicy();
+        setField(policy, "preserveToolsConfig", "loadSkill");
+        setField(compactor, "preservePolicy", policy);
+        setField(compactor, "preserveToolMaxChars", 12000);
+        setField(recorder, "toolMessagesInContext", true);
+
+        String conv = "s1:93";
+        String rules = "写作技能的完整操作规则:第一步定选题,第二步列大纲。";
+        for (int i = 0; i < 6; i++)
+        {
+            recorder.insert(conv, "s1", 93L, "USER", "问题" + i, "0", 1200);
+            recorder.recordToolCall(conv, "s1", 93L, null, "loadSkill", "{}", rules,
+                    "builtin", 1L, true, null, "s-" + i, null, null, null, rules);
+            recorder.insert(conv, "s1", 93L, "ASSISTANT", "回答" + i, "0", 1200);
+        }
+        session.commit();
+        assertTrue(compactor.compactIfNeeded(conv, "s1", 93L,
+                new StubChatModel("<summary>第一份</summary>"), 20000, 5000, 7L, "qwen-max"));
+
+        // 第二段历史里再没有 loadSkill —— 规则只能靠上一份提要带过来
+        for (int i = 0; i < 6; i++)
+        {
+            recorder.insert(conv, "s1", 93L, "USER", "新问题" + i, "0", 1200);
+            recorder.insert(conv, "s1", 93L, "ASSISTANT", "新回答" + i, "0", 1200);
+        }
+        session.commit();
+        assertTrue(compactor.compactIfNeeded(conv, "s1", 93L,
+                new StubChatModel("<summary>第二份</summary>"), 20000, 5000, 7L, "qwen-max"));
+
+        String summary = recorder.latestSummary(conv).getContent();
+        assertTrue(summary.contains(rules), "技能规则必须活过第二次压缩: " + summary);
+        assertEquals(1, countOccurrences(summary, rules), "只保留一份,不能越压越多");
+        assertEquals(1, countOccurrences(summary, SummaryAppendix.PRESERVED_HEADER),
+                "小标题也只能有一个");
+    }
+
     /** 避开 ISysConfigService(要 Redis),threshold 与 target 都给纯计算结果。 */
     private static final class StubBudget extends ContextBudget
     {
@@ -394,6 +645,18 @@ class ContextCompactorTest extends ChatMessageMapperTestSupport
         public int target(Integer window, Integer maxOutput)
         {
             return testInputBudget(window, maxOutput) * 40 / 100;
+        }
+
+        @Override
+        public int thresholdOf(int inputBudget)
+        {
+            return inputBudget * 80 / 100;
+        }
+
+        @Override
+        public int targetOf(int inputBudget)
+        {
+            return inputBudget * 40 / 100;
         }
 
         private static int testInputBudget(Integer window, Integer maxOutput)

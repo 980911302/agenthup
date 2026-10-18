@@ -495,7 +495,11 @@ public class ChatMessageRecorder
     }
 
     /**
-     * 把被 {@code ContextCleaner} 清掉的工具往返在库里标成已清理。
+     * 把工具往返在库里标成已清理。
+     *
+     * <p><b>当前没有生产调用方</b>:轮内清理层已删除(压缩取而代之)。保留本方法与
+     * {@code pruned} 列是为了历史数据 —— 老会话里已标记的行仍由 {@code DbChatMemory}
+     * 渲染成占位,那些会话的上下文不会因为改造而突然变样。
      *
      * <p><b>只标记不改原文</b>:{@code tool_result} / {@code tool_args} 原样留着,
      * 审计与前端时间线照常能看到全文;只有装配给 LLM 时才按标记出占位。

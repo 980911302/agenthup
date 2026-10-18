@@ -15,9 +15,9 @@ import com.ruoyi.system.domain.AiSkill;
  * 轮内重复 {@code loadSkill} 只返一次全文。
  *
  * <p>模型在一轮里忘了自己加载过并不罕见,而技能正文动辄 1.5K+ token,又被
- * {@code ai.chat.context.clean.exclude-tools} 列为永不清理 —— 重复一次就永久多占一份。
+ * {@code ai.chat.context.preserve-tools} 列为永不精简 —— 重复一次就永久多占一份。
  *
- * <p><b>只在轮内去重</b>:前提是「上文那份还在」。一个 run 内这点成立(清理层跳过它、
+ * <p><b>只在轮内去重</b>:前提是「上文那份还在」。一个 run 内这点成立(压缩层原文保留它、
  * 兜底层也已改成优先保留含它的整轮);跨轮不保证,所以换个实例仍给全文。
  */
 class SkillLoadDedupTest

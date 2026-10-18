@@ -208,8 +208,8 @@ public class DbChatMemory implements ChatMemory
     }
 
     /**
-     * 解析 tool_calls 列。被清理过的行把入参换成摘要 —— 与 {@code ContextCleaner} 出的文本一致,
-     * 否则同一对工具往返在轮内与跨轮长得不一样,缓存前缀白维护。
+     * 解析 tool_calls 列。被标记 {@code pruned} 的行把入参换成摘要 —— 只会出现在改造前的
+     * 老会话里(轮内清理层已删除),新会话的工具往返一律原文重建。
      */
     private List<AssistantMessage.ToolCall> parseToolCalls(AiChatMessage r)
     {
@@ -314,8 +314,10 @@ public class DbChatMemory implements ChatMemory
                         row.getMessageId(), row.getToolResultPath());
             }
         }
-        // 统一按给模型的阈值截断,与当轮 capForModel 保持同一口径(同一个函数、同一组上限)
-        return ToolResultText.cap(data != null ? data : "", maxResultLines, maxResultChars);
+        // 统一按给模型的阈值截断,与当轮 capForModel 保持同一口径
+        //(同一个函数、同一组上限、同一个按工具名推导的方向 —— 方向漏传就等于每轮改一遍前缀)
+        return ToolResultText.cap(data != null ? data : "", maxResultLines, maxResultChars,
+                ToolResultText.keepFor(tc.name()));
     }
 
     @Override

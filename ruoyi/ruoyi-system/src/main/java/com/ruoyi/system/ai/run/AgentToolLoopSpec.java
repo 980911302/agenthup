@@ -13,7 +13,7 @@ import com.ruoyi.system.ai.metering.LlmCallCollector;
  * {@link AgentToolLoop} 的入参。
  *
  * <p>{@code options} 必须 {@code internalToolExecutionEnabled=false},否则循环不会执行工具。
- * {@code conversationId == null} 时跳过 {@code markPruned},ContextCleaner 仍会跑。
+ * {@code conversationId == null} 即子 agent,轮内压缩不触发(见 AgentToolLoop)。
  * {@code ownerAgentCode == null} 时事件不带 {@code owner},stepId 保持现口径。
  */
 public record AgentToolLoopSpec(

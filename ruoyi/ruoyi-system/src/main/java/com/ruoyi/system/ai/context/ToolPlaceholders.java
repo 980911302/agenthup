@@ -3,7 +3,7 @@ package com.ruoyi.system.ai.context;
 /**
  * 工具往返被清理后的占位文本构造。
  *
- * <p>从 {@link ContextCleaner} 抽出来,因为跨轮重建({@code DbChatMemory.get})也要出同样的占位:
+ * <p>原先由轮内清理层产出,现在只服务跨轮重建({@code DbChatMemory.get}):
  * 轮内清了一对,标记落库,下一轮从库里重建时必须还原成**同一段文本**——两边各写一份,
  * 文本一旦有一个字不同,上游 KV-cache 的前缀就在这里断掉,清理反而变成缓存杀手。
  *

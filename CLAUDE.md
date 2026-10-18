@@ -38,7 +38,7 @@ mvn test -pl ruoyi/ruoyi-system -am
 # -am 会一并带上兄弟模块,它们没有匹配的测试,须关掉「没匹配就失败」
 # (注意是 -Dsurefire.failIfNoSpecifiedTests,不是 -DfailIfNoSpecifiedTests)
 mvn test -pl ruoyi/ruoyi-system -am -Dtest=ToolBudgetTest -Dsurefire.failIfNoSpecifiedTests=false
-mvn test -pl ruoyi/ruoyi-system -am -Dtest=ContextCleanerTest#testTrimToolResults -Dsurefire.failIfNoSpecifiedTests=false
+mvn test -pl ruoyi/ruoyi-system -am -Dtest=ContextCompactorTest#compactIfNeededInLoop_overThreshold_compacts -Dsurefire.failIfNoSpecifiedTests=false
 
 # 前端
 cd ruoyi-ui && npm install && npm run dev   # 开发
@@ -89,10 +89,18 @@ Maven 多模块(模块分置 `ai/` 与 `ruoyi/` 两组目录),分层:
 ## 关键设计决策(改代码时不要破坏)
 
 1. **不依赖 Spring AI 自动配置**:`ChatModelFactory` / `EmbeddingModelFactory` / `ImageModelFactory` / `VideoModelFactory` / `TtsModelFactory` 全部手写,运行时从 `ai_channel` + `ai_model_channel` 权重表选渠道、解 key、构建模型,按 `channelId:modelName` 缓存;另有路由(modelId→供应)与渠道行两层 30s TTL 快照,命中路径零 SQL、apiKey 仅构造时解密一次。渠道变更发 `AiChannelChangedEvent`,工厂各自 `@EventListener` 按 `channelId:` 前缀精准清缓存(避免 Channel ↔ Factory 循环依赖);供应侧变更无事件,靠 TTL 兜底(≤30s)。
-2. **ChatMemory 是追加语义**:`DbChatMemory` 直接实现 Spring AI `ChatMemory` 接口而非继承 `Repository`(绕开框架 `saveAll` 的覆盖语义,保住 `ai_chat_message` 审计流);工具往返以 `assistant(tool_calls)` + `tool` 真实消息跨轮保留(对标 OpenCode),由 `ContextCleaner` 按对清理并回写 `pruned` 标记,`ContextCompactor` 在超阈值时做 LLM 摘要压缩。上下文控制分三层:`ContextCleaner`(轮内清工具往返) → `ContextCompactor`(跨轮 LLM 摘要,边界按 `ContextBudget.target` 收敛) → `ContextOverflowGuard`(发送前按整轮丢弃兜底,保证请求尽可能可发出)。
+2. **ChatMemory 是追加语义**:`DbChatMemory` 直接实现 Spring AI `ChatMemory` 接口而非继承 `Repository`(绕开框架 `saveAll` 的覆盖语义,保住 `ai_chat_message` 审计流);工具往返以 `assistant(tool_calls)` + `tool` 真实消息跨轮保留(对标 OpenCode)。上下文控制**两层**(2026-10-18 从三层收敛,对标 pi):`ContextCompactor` 是唯一主力,**两处触发** —— 每轮开始前(`ChatTurnRunner`,装配之前)+ 工具循环内每批结果之后(`AgentToolLoop.applyContextCompact`,压缩成功即 `rebuildAfterCompact` 从 DB 重建消息列表,边界按 `ContextBudget.target` 收敛);`ContextOverflowGuard`(发送前按整轮丢弃)是压缩失败或仍超线时的兜底。**原轮内清理层 `ContextCleaner` 已删除**:它回写的 `pruned` 标记被 `DbChatMemory` 装配时消费,清一次就**永久**降级,而 6 万 token 的固定触发线让 200k 窗口只用到 31% 就开始毁上下文 —— 写代码的会话里工具结果就是工作材料,清掉只会让模型重读。详见 `docs/上下文与记忆模块.md §2.9`。**改造后新增一条调参链约束**(与决策 11 的四级超时同理):
+   压缩线必须早于工具预算的两道闸,否则 run 会先被工具预算终止、压缩永远轮不到 ——
+   ① `ai.chat.tool.max-total-chars`(字符,÷4 折成 token)> 压缩线对应的工具贡献;
+   ② 压缩线 < `ai.chat.tool.soft-token-ratio × inputBudget`(默认 0.75)。
+   现值:压缩线 `min(inputBudget×60%, 20万 token)`,① 100 万字符≈25 万 token,② 0.75。
+   这条链原先由已删除的清理层隐式配平(它的线是 60% 与 6 万取小,和 ① 的旧值 20 万字符
+   对应的 prompt 恰好同量级);清理层删掉后必须显式维持,`ContextBudgetTest` 钉住了 ②。
+   第一层(工具输出截断)**按方向裁**:`ToolResultText.keepFor(toolName)` 给 bash 保尾、read/grep/find/ls 保头、未知工具两端各半,且相反端恒留一小块 —— 两端分别装着 bash 的「全文路径」和 read 的「Continue with offset=N」,一刀切会把模型取回全文的唯一线索切掉;方向**三处同源**(本轮 / 跨轮重建 / tokens),漏传等于每轮改一遍消息前缀。bash 截断时全文落**会话工作区** `truncated/`、提示里给工作区相对路径(原先落系统临时目录,`ProjectPaths.resolve` 一律拒绝工作区外绝对路径,模型根本读不到)。
+   压缩提要是**结构化**的(`SUMMARY_TEMPLATE`:目标 / 约束与偏好 / 进展 / 关键决策 / 下一步 / 关键上下文),第二次压缩走**增量更新**(`<previous-summary>` 带上一份正文 —— 新 SUMMARY 会顶掉旧的,不续写就把第一份里的目标与待办整段丢掉),附录(`<read-files>` / `<modified-files>` / 技能规则原文)由 `SummaryAppendix` 直接拼接并跨压缩累计,**喂模型前必须先摘掉**(否则模型抄一遍、代码再拼一遍)。
 3. **Run 引擎与 WebSocket 解耦**:`ChatRunEventBroker` 三投递(Stream 实时回放 + Redis Pub/Sub 跨实例广播 + 进程内 ApplicationEvent),长对话可跨节点,任一节点完成一轮推理所有持同 runId 的连接都能收到。chunk 消费经 `AgentToolLoop` 的 `publishOn(boundedElastic)` 离开 WebClient 共享的 nio 事件循环;每事件 Redis 往返 6→2 次(INCR 先行,其余 5 步一次 pipeline);seq 单调性的最终保证是 broker 的 per-run `synchronized` 临界区,与线程归属无关。
 4. **LLM 用量用「差值记账」**:`LlmCallCollector.flushPending` 以上一轮快照做差(Spring AI 工具循环里 token 是累计值,直接 sum 会指数级虚高)。
-5. **工具预算 + 工具确认是全局拦截器**:`ToolBudgetRegistry`(轮次/字符/token 三层上限 + 会话级累计,配置在 `application-ai.yml` 的 `ai.chat.tool.*`;并行执行开关在 `ai.chat.run.*`,与预算分属两个节点)、`ToolConfirmBroker`(危险工具人工确认)、`RecordingToolCallback` 包裹所有工具调用自动获得记账/事件/沙箱绑定。
+5. **工具预算 + 工具确认是全局拦截器**:`ToolBudgetRegistry`(轮次/字符/token 三层上限 + 会话级累计,配置在 `application-ai.yml` 的 `ai.chat.tool.*`;并行执行开关在 `ai.chat.run.*`,与预算分属两个节点)。**轮次那一层默认已关闭**(`max-rounds: 0` / `hard-max-rounds: 0`,`<=0` 即不限,对标 pi 的 agent loop —— 它没有任何迭代计数器):50 轮会在压缩线之前先把 run 掐掉,压缩就永远没机会介入。关掉后按次数拦截的只剩 `ai.chat.run.max-tool-loop-iterations`(默认 1000,防模型与工具形成稳定环),其余收敛都按体积或时间算(字符上限 / prompt 比例 / 压缩 / `max-duration-seconds`)、`ToolConfirmBroker`(危险工具人工确认)、`RecordingToolCallback` 包裹所有工具调用自动获得记账/事件/沙箱绑定。
 6. **知识库分维度物理分表**:`kb_vector_{768,1024,1536,3072}` 绕开 pgvector HNSW 2000 维索引上限;3072 维只能全表扫但带 `kb_id` 过滤可控。索引策略走 `kb_index_policy_version` 的 active/previous/desired 三指针。
 7. **systemPrompt 静态、消息前缀稳定**:消息顺序固定为 `[system] + [记忆历史] + [本轮 user]`,历史只追加,保住上游 KV-cache 前缀命中率。工具往返作为真实消息躺在历史里,不再额外注入工具摘要。
 8. **工作空间物理隔离**:`workspace-root` 显式独立目录(配置值 `./agent-java/ai/workspace`,绑 `ruoyi.ai.tool.workspace-root`),按 sessionId 隔离,与 RuoYi `/profile/**`(GET 免鉴权)解耦,避免 AI 产出文件匿名可下载。注意它必须在 yml 里显式配:留空会回退到代码默认 `{ruoyi.profile}/ai-workspace`,而那恰是被 `/profile/**` 匿名暴露的目录。会话访问统一走 `SessionAccessGuard`。

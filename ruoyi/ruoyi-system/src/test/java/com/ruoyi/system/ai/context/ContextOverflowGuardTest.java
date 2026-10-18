@@ -45,8 +45,8 @@ class ContextOverflowGuardTest
     }
 
     /**
-     * 三层上下文控制必须认同一份豁免名单:清理层跳过 loadSkill、压缩层原文保留它,
-     * 兜底层就不能整轮丢掉 —— 否则前两层白做,模型照样落进「以为加载过技能、规则却没了」。
+     * 两层上下文控制必须认同一份豁免名单(`ToolPreservePolicy`):压缩层原文保留 loadSkill,
+     * 兜底层就不能整轮丢掉 —— 否则前一层白做,模型照样落进「以为加载过技能、规则却没了」。
      */
     @Test
     void enforce_preservesTurnsCarryingExcludedToolResults()
@@ -120,9 +120,9 @@ class ContextOverflowGuardTest
     {
         ContextOverflowGuard g = new ContextOverflowGuard();
         ReflectionTestUtils.setField(g, "tokenEstimator", new TokenEstimator());
-        ContextCleaner cleaner = new ContextCleaner();
-        ReflectionTestUtils.setField(cleaner, "excludeToolsConfig", excludes);
-        ReflectionTestUtils.setField(g, "contextCleaner", cleaner);
+        ToolPreservePolicy policy = new ToolPreservePolicy();
+        ReflectionTestUtils.setField(policy, "preserveToolsConfig", excludes);
+        ReflectionTestUtils.setField(g, "preservePolicy", policy);
         return g;
     }
 

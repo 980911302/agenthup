@@ -341,7 +341,7 @@ public class RecordingToolCallback implements ToolCallback
                             String toolCallId, String runId, String stepId)
     {
         // 返回给模型的是原文(可截断);落库/事件用脱敏
-        String forModel = capForModel(result, budget);
+        String forModel = capForModel(toolName, result, budget);
         List<ToolAttachment> attachments = takeAttachments(toolName);
         collectPromptMedia();
         // 未抛异常也可能逻辑失败(如 runShell 非零退出);原文仍交给模型
@@ -552,8 +552,11 @@ public class RecordingToolCallback implements ToolCallback
     /**
      * 裁出本轮交给模型的正文。截断规则本身在 {@link ToolResultText} —— 跨轮重建与 tokens 估算
      * 也从那里取,三处同源,加新维度不必再记得同步另外两个文件。
+     *
+     * <p>方向按工具名推导({@link ToolResultText#keepFor}):bash 的结论在尾部、read 的正文在头部。
+     * 这一层本来一律「两端各留一半」,于是把工具自己刚按方向裁好的那段又从中间剖开一次。
      */
-    private String capForModel(String result, ToolBudget budget)
+    private String capForModel(String toolName, String result, ToolBudget budget)
     {
         if (result == null)
         {
@@ -561,7 +564,8 @@ public class RecordingToolCallback implements ToolCallback
         }
         int maxLines = budget == null ? Integer.MAX_VALUE : budget.maxResultLines();
         int maxChars = budget == null ? Integer.MAX_VALUE : budget.maxResultChars();
-        String capped = ToolResultText.cap(result, maxLines, maxChars);
+        String capped = ToolResultText.cap(result, maxLines, maxChars,
+                ToolResultText.keepFor(toolName));
         if (budget != null)
         {
             budget.recordResult(capped.length());

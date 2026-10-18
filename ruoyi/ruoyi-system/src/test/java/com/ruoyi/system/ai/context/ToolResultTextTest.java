@@ -181,4 +181,76 @@ class ToolResultTextTest
     {
         assertNull(ToolResultText.truncateLines(null, 100));
     }
+
+    // —— 截断方向(对标 pi 的 truncateHead / truncateTail)——
+
+    /** 工具名决定方向:命令执行类保尾、读取检索类保头、其余(MCP / 渠道工具)两端各半。 */
+    @Test
+    void keepFor_classifiesByToolName()
+    {
+        assertEquals(ToolResultText.Keep.TAIL, ToolResultText.keepFor("bash"));
+        assertEquals(ToolResultText.Keep.TAIL, ToolResultText.keepFor("runShell"), "历史别名也要认");
+        assertEquals(ToolResultText.Keep.HEAD, ToolResultText.keepFor("read"));
+        assertEquals(ToolResultText.Keep.HEAD, ToolResultText.keepFor("GREP"), "大小写不敏感");
+        assertEquals(ToolResultText.Keep.BOTH, ToolResultText.keepFor("mcp_weather_query"));
+        assertEquals(ToolResultText.Keep.BOTH, ToolResultText.keepFor(null));
+    }
+
+    /**
+     * 保尾:bash 的结论(报错、堆栈、退出码)都在末尾。
+     *
+     * <p>同时验证相反端仍留了一小块 —— bash 把「全文:truncated/xxx.txt」写在头部,
+     * 一刀切保尾会把模型取回全文的唯一线索一起切掉。
+     */
+    @Test
+    void cap_tailDirection_keepsEndAndStillLeavesHeadRoom()
+    {
+        String raw = "HEADER_WITH_FULL_OUTPUT_PATH\n" + "noise\n".repeat(5000) + "FINAL_ERROR_LINE";
+
+        String capped = ToolResultText.cap(raw, MAX_LINES, MAX_CHARS, ToolResultText.Keep.TAIL);
+
+        assertTrue(capped.endsWith("FINAL_ERROR_LINE"), "保尾必须留住最后一行");
+        assertTrue(capped.startsWith("HEADER_WITH_FULL_OUTPUT_PATH"), "头部线索不能被一刀切掉");
+        assertTrue(capped.contains("中间省略"));
+    }
+
+    /** 保头:read 的正文从头往下排,而「Continue with offset=N」在末尾,两端都得留。 */
+    @Test
+    void cap_headDirection_keepsStartAndTrailingHint()
+    {
+        String raw = "FIRST_LINE_OF_FILE\n" + "x".repeat(200_000) + "\n[Continue with offset=2001]";
+
+        String capped = ToolResultText.cap(raw, MAX_LINES, MAX_CHARS, ToolResultText.Keep.HEAD);
+
+        assertTrue(capped.startsWith("FIRST_LINE_OF_FILE"), "保头必须留住开头");
+        assertTrue(capped.endsWith("[Continue with offset=2001]"), "尾部的续读提示不能丢");
+    }
+
+    /** 方向只改配额分配,不破坏幂等:跨轮重建对已截断的文本再跑一次不许二次劣化。 */
+    @Test
+    void cap_isIdempotentPerDirection()
+    {
+        String raw = "head\n" + "noise\n".repeat(5000) + "tail";
+        for (ToolResultText.Keep keep : ToolResultText.Keep.values())
+        {
+            String once = ToolResultText.cap(raw, MAX_LINES, MAX_CHARS, keep);
+            assertEquals(once, ToolResultText.cap(once, MAX_LINES, MAX_CHARS, keep),
+                    "方向 " + keep + " 下不幂等");
+        }
+    }
+
+    /** 方向比例再极端,两端也各留至少一份额度 —— 否则相反端的线索整段消失。 */
+    @Test
+    void cap_tinyBudget_stillKeepsBothEnds()
+    {
+        String raw = "A" + "x".repeat(500) + "Z";
+
+        String tail = ToolResultText.truncateMiddle(raw, 120, ToolResultText.Keep.TAIL);
+        assertTrue(tail.startsWith("A"), tail);
+        assertTrue(tail.endsWith("Z"), tail);
+
+        String head = ToolResultText.truncateMiddle(raw, 120, ToolResultText.Keep.HEAD);
+        assertTrue(head.startsWith("A"), head);
+        assertTrue(head.endsWith("Z"), head);
+    }
 }

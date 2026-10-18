@@ -81,7 +81,7 @@ public class SkillLoadToolCallback implements ToolCallback
      * new 出来,所以这个集合天然是 per-run 的,跨轮不会误判。
      *
      * <p><b>为什么只在轮内去重</b>:去重的前提是「上文那份正文还在」。一个 run 之内它一定在 ——
-     * {@code ContextCleaner} 按 exclude-tools 跳过它,{@code ContextOverflowGuard} 也已改成
+     * {@code ToolPreservePolicy} 把它列为永不精简,{@code ContextOverflowGuard} 也已改成
      * 优先保留含它的整轮。跨轮就不保证了(可能已被 {@code ContextCompactor} 处理过),
      * 所以跨轮仍然给全文。
      *

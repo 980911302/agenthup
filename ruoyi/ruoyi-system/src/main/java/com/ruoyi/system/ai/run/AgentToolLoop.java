@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.content.Media;
@@ -40,10 +41,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import com.ruoyi.system.ai.context.ContextCleaner;
+import com.ruoyi.system.ai.context.ContextCompactor;
 import com.ruoyi.system.ai.context.ContextOverflowGuard;
 import com.ruoyi.system.ai.event.ChatEventSink;
 import com.ruoyi.system.ai.memory.ChatMessageRecorder;
+import com.ruoyi.system.ai.memory.DbChatMemory;
 import com.ruoyi.system.ai.metering.LlmCallCollector;
 import com.ruoyi.system.ai.sse.ChatEventJson;
 import com.ruoyi.system.ai.trace.TraceSpanRecorder;
@@ -55,20 +57,32 @@ import reactor.util.context.ContextView;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * 自建工具循环:stream → (可选)executeToolCalls → clean → 再 stream。
+ * 自建工具循环:stream → (可选)executeToolCalls → compact → 再 stream。
  *
  * <p>由本类驱动({@code internalToolExecutionEnabled=false}+{@link ToolCallingManager}),
- * 以便在每轮工具结果之后插入 {@link ContextCleaner}。结构对齐 OpenAiChatModel 官方内部循环,
- * 含 ReactiveContext / boundedElastic / returnDirect。循环只返回 {@link Flux},
- * 消费方式留给调用方。见 docs/ai/ai-context-compactor-phase2.md。
+ * 以便在每轮工具结果之后给 {@link ContextCompactor} 一次介入机会 —— 一个 run 内部就能从 0
+ * 涨到超窗口,只在轮开始前压一次的话长 run 的中段没有任何收敛机制。结构对齐 OpenAiChatModel
+ * 官方内部循环,含 ReactiveContext / boundedElastic / returnDirect。循环只返回 {@link Flux},
+ * 消费方式留给调用方。
  */
 @Component
 public class AgentToolLoop
 {
     private static final Logger log = LoggerFactory.getLogger(AgentToolLoop.class);
 
-    /** 防御性断路:与 ToolBudget 业务轮次上限是两回事 */
-    private static final int MAX_TOOL_LOOP_ITERATIONS = 100;
+    /**
+     * 防御性断路:与 ToolBudget 的业务轮次上限是两回事。
+     *
+     * <p><b>这不是业务限制而是防死循环的最后一道</b>:模型与工具可能形成稳定环
+     * (工具结果总把模型推回再调一次),那种 run 不会自己停。业务轮次上限关掉后
+     * ({@code ai.chat.tool.max-rounds: 0})它就是唯一按次数拦截的东西 ——
+     * 其余兜底都是按时间或体积算的({@code max-duration-seconds} / 字符上限 / prompt 比例)。
+     *
+     * <p>默认 1000:正常的长编码任务碰不到(pi 的实践里几十到一百多轮),
+     * 死循环却会在几分钟内撞上,不必等满 30 分钟的 Run 总时长。{@code <=0} = 完全不限。
+     */
+    @Value("${ai.chat.run.max-tool-loop-iterations:1000}")
+    private int maxToolLoopIterations = 1000;
 
     @Autowired
     private ChatMessageRecorder messageRecorder;
@@ -108,9 +122,13 @@ public class AgentToolLoop
     @Qualifier("parallelToolTaskExecutor")
     private Executor parallelToolTaskExecutor;
     @Autowired
-    private ContextCleaner contextCleaner;
+    private ContextCompactor contextCompactor;
     @Autowired
     private ContextOverflowGuard overflowGuard;
+
+    /** 压缩成功后从持久层重建消息列表用(压缩写的是 SUMMARY 行,必须重读才看得到)。 */
+    @Autowired
+    private DbChatMemory chatMemory;
 
     /** 返回冷 {@link Flux};由调用方订阅。 */
     public Flux<ChatResponse> run(AgentToolLoopSpec spec)
@@ -121,7 +139,7 @@ public class AgentToolLoop
     }
 
     /**
-     * 自建工具循环:stream → (可选)executeToolCalls → clean → 再 stream。
+     * 自建工具循环:stream → (可选)executeToolCalls → compact → 再 stream。
      * <p>结构对齐 OpenAiChatModel 官方内部循环,含 ReactiveContext / boundedElastic / returnDirect。
      */
     private Flux<ChatResponse> runToolLoop(
@@ -149,10 +167,10 @@ public class AgentToolLoop
         {
             return Flux.empty();
         }
-        if (iterations.incrementAndGet() > MAX_TOOL_LOOP_ITERATIONS)
+        if (maxToolLoopIterations > 0 && iterations.incrementAndGet() > maxToolLoopIterations)
         {
             return Flux.error(new IllegalStateException(
-                    "工具循环超过最大迭代 " + MAX_TOOL_LOOP_ITERATIONS + ",已中断以防死循环"));
+                    "工具循环超过最大迭代 " + maxToolLoopIterations + ",已中断以防死循环"));
         }
         if (chatModel == null)
         {
@@ -299,10 +317,12 @@ public class AgentToolLoop
                             return Flux.just(direct);
                         }
                         List<Message> next = new ArrayList<>(toolResult.conversationHistory());
+                        // 压缩必须排在挂媒体之前:它成功时会整体重建消息列表(从 DB 读),
+                        // 而工具产出的媒体不落库 —— 先挂上就会被重建丢掉,模型以为自己看过图。
+                        next = applyContextCompact(next, spec, eventSink);
                         next = appendPromptMedia(next, promptMedias, spec.inputModalities(),
                                 outcome -> eventSink.emit(ChatEventJson.mediaGated(
                                         outcome.accepted(), outcome.rejected())));
-                        next = applyContextClean(next, inputBudget, eventSink, conversationId);
                         next = applyOverflowGuard(next, inputBudget, eventSink);
                         if (!cb.shouldContinue())
                         {
@@ -314,29 +334,92 @@ public class AgentToolLoop
                 }));
     }
 
-    private List<Message> applyContextClean(List<Message> messages, int inputBudget,
-                                            ChatEventSink eventSink, String conversationId)
+    /**
+     * 轮内压缩:每批工具结果之后给压缩器一次机会,成功就从持久层整体重建消息列表。
+     *
+     * <p><b>为什么要重建而不是在内存里改</b>:压缩的产物是一条 SUMMARY 行 + 一个覆盖边界
+     * messageId,语义全在持久层。只有重读才能得到「前情提要 + 边界之后的历史」这个新前缀,
+     * 自己在内存里拼一遍等于把 {@link DbChatMemory} 的配对、占位、大字段回读逻辑抄第二份。
+     *
+     * <p><b>已知取舍</b>:重建会丢掉本轮 user 消息上的长期记忆注入(那段只存在于发送版,
+     * 库里是用户原话)。记忆是旁路增强,且摘要本身就要求保留「用户的目标与明确约束」,
+     * 与注入内容高度重叠 —— 用配对错位的风险换这点重叠不值得。
+     */
+    private List<Message> applyContextCompact(List<Message> messages, AgentToolLoopSpec spec,
+                                              ChatEventSink eventSink)
     {
-        if (contextCleaner == null || inputBudget <= 0)
+        String conversationId = spec.conversationId();
+        // conversationId 为 null 即子 agent(见 SubAgentToolCallback):短命,不压缩
+        if (contextCompactor == null || chatMemory == null || conversationId == null)
         {
             return messages;
         }
-        List<Message> cleaned = contextCleaner.clean(messages, inputBudget);
-        ContextCleaner.CleanStats stats = contextCleaner.lastStats();
-        if (stats != null && stats.pairsCleared() > 0)
+        LlmCallCollector collector = spec.collector();
+        boolean compacted = contextCompactor.compactIfNeededInLoop(
+                conversationId, spec.sessionId(), spec.agentId(), spec.chatModel(),
+                spec.inputBudget(),
+                collector != null ? collector.getModelId() : null,
+                collector != null ? collector.getConfigModelName() : null);
+        if (!compacted)
         {
-            log.info("轮内上下文清理: before={} after={} pairs={} freed≈{}",
-                    stats.tokensBefore(), stats.tokensAfter(),
-                    stats.pairsCleared(), stats.estimatedFreed());
-            // 标记落库:不落的话下一轮重建又是原文,占位落点每轮漂移把缓存前缀反复打断
-            if (conversationId != null)
-            {
-                messageRecorder.markPruned(conversationId, stats.clearedToolCallIds());
-            }
-            eventSink.emit(ChatEventJson.contextCleaned(
-                    stats.tokensBefore(), stats.tokensAfter(), stats.pairsCleared()));
+            return messages;
         }
-        return cleaned;
+        List<Message> rebuilt = rebuildAfterCompact(messages, conversationId);
+        if (rebuilt == null)
+        {
+            return messages;
+        }
+        int before = overflowGuard != null ? overflowGuard.estimate(messages) : 0;
+        int after = overflowGuard != null ? overflowGuard.estimate(rebuilt) : 0;
+        log.info("轮内上下文压缩: before={} after={} 消息 {}->{} conv={}",
+                before, after, messages.size(), rebuilt.size(), conversationId);
+        eventSink.emit(ChatEventJson.contextCleaned(before, after,
+                Math.max(messages.size() - rebuilt.size(), 0)));
+        return rebuilt;
+    }
+
+    /**
+     * 压缩后重建消息列表:原样搬 system 前缀 + 持久层重读的历史。
+     *
+     * <p>包级可见:单测直接锁住「重建不出东西就保留原列表」这条兜底
+     * (沿用 {@link #appendPromptMedia} 的做法)。
+     *
+     * @return null 表示重建不可用,调用方应保留原列表
+     */
+    List<Message> rebuildAfterCompact(List<Message> messages, String conversationId)
+    {
+        List<Message> history;
+        try
+        {
+            history = chatMemory.get(conversationId);
+        }
+        catch (Exception e)
+        {
+            log.warn("压缩后重建历史失败,保留原列表 conv={}: {}", conversationId, e.getMessage());
+            return null;
+        }
+        if (history == null || history.isEmpty())
+        {
+            // 压缩写的 SUMMARY 没读到 / 库异常。宁可带着未压缩的原列表继续(后面还有 guard),
+            // 也不能把上下文换成一个只剩 system 的空壳 —— 那是让模型失忆,不是省 token。
+            log.warn("压缩后重建历史为空,保留原列表 conv={}", conversationId);
+            return null;
+        }
+        List<Message> rebuilt = new ArrayList<>(history.size() + 2);
+        // system 不落库,且顺序必须稳定(整条历史的上游 KV-cache 前缀靠它),原样搬过来
+        for (Message m : messages)
+        {
+            if (m instanceof SystemMessage)
+            {
+                rebuilt.add(m);
+            }
+            else
+            {
+                break;
+            }
+        }
+        rebuilt.addAll(history);
+        return rebuilt;
     }
 
     /**
@@ -426,7 +509,7 @@ public class AgentToolLoop
         return sb.toString();
     }
 
-    /** clean 只精简可恢复的工具往返;guard 是清理无效时真正丢历史的最后防线。 */
+    /** compact 把早期历史换成摘要;guard 是压缩失败或仍然超线时真正丢历史的最后防线。 */
     List<Message> applyOverflowGuard(List<Message> messages, int inputBudget,
                                      ChatEventSink eventSink)
     {

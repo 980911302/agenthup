@@ -83,7 +83,7 @@ public class ContextUsageAnalyzer
                 log.debug("消息 token 汇总失败: {}", e.getMessage());
             }
             // 工具往返(assistant 的 tool_calls + tool 结果)单独一段,从 messages 里扣除避免重复计。
-            // 与 messages 一样是可压缩的 —— ContextCleaner 清的就是它。
+            // 与 messages 一样是可压缩的。
             long messages = Math.max(0L, msgSum - toolRowTokens);
             if (messages > 0)
             {

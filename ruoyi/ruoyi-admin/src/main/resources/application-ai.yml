@@ -192,13 +192,32 @@ ai:
       max-result-lines: 2000
       # 软上限:模型往返次数(一次 LLM 响应 + 其触发的并行工具算 1 轮,不是每次工具调用)。
       # 达到后不再执行工具,返回提示让模型基于已有信息收尾,运行仍正常结束。
-      # 语义已从「工具调用次数」改为「往返次数」,同样 50 比改前宽松得多。
-      max-rounds: 50
-      # 硬上限:模型无视提示继续硬刷时中断运行,兜底用。与软上限的间隔即模型的收尾余地
-      hard-max-rounds: 65
-      # 单次运行所有工具返回的累计字符上限。三层里最关键的一层 ——
-      # 只限单次的话,25 轮 × 30,000 照样能堆到 20 万 token
-      max-total-chars: 200000
+      #
+      # 0 = 不限(对标 pi:它的 agent loop 没有任何迭代计数器,靠模型自停 /
+      # 工具要求 terminate / 用户中断收尾)。关掉的理由是长编码任务确实需要很多轮,
+      # 50 轮会在压缩线(20 万 token)之前先把 run 掐掉 —— 压缩就永远没机会介入。
+      #
+      # 关掉后 run 的收敛由这些承担,都不按次数算:
+      #   max-total-chars(工具输出 100 万字符)、soft/hard-token-ratio(prompt 比例)、
+      #   上下文压缩、ai.chat.run.max-duration-seconds(总时长 1800s)、
+      #   以及 ai.chat.run.max-tool-loop-iterations(防死循环断路,仍按次数)。
+      max-rounds: 0
+      # 硬上限:模型无视提示继续硬刷时中断运行。0 = 不限,同上。
+      hard-max-rounds: 0
+      # 单次运行所有工具返回的累计字符上限(累计的是截断后的长度,
+      # 见 RecordingToolCallback 的 budget.recordResult(capped.length()))。
+      #
+      # ⚠️ 这个值必须让上下文压缩先有机会触发 —— 它和压缩线是同一条调参链上的两环:
+      #   压缩线(ai.chat.context.compact + sys_config 的 compactThreshold)按 token 算,
+      #   默认 min(inputBudget × 60%, 20 万 token);而本值按字符算,约 4 字符 = 1 token。
+      #   旧值 20 万字符 ≈ 5 万 token 的工具输出,对应 prompt 才 6 万左右,
+      #   远在 20 万 token 的压缩线之前 —— run 会被工具预算软终止("请基于已有信息收尾"),
+      #   压缩一次都轮不到,写代码场景等于没有上下文收敛。
+      #
+      # 取 100 万字符(≈25 万 token):压缩线在它之前稳稳触发,于是本值的职责从
+      # 「主力限制」退化为「压缩失败(上游超时/限流)时的兜底」—— 这正是两层设计的分工。
+      # 防失控的职责仍由 max-rounds(50)与下面的会话级上限承担。
+      max-total-chars: 1000000
       # prompt_tokens 占输入预算(contextWindow−maxOutput)的软/硬比例。
       # 轮次与字符都是间接指标;真正会撑爆窗口的是 prompt 本身。
       # 见 docs/ai/ai-context-compactor-design.md §3.1
@@ -210,7 +229,10 @@ ai:
       # 会话级累计(跨多轮 run)。0=不限。防「每轮刚好不超、十轮烧光」
       max-session-rounds: 200
       max-session-tool-calls: 500
-      max-session-total-chars: 2000000
+      # 与单次运行上限保持 1:10(改造前是 20 万 : 200 万,现在 100 万 : 1000 万),
+      # 即一个会话允许约 10 个满额 run。跟着 max-total-chars 一起调,
+      # 否则单次放宽后两个 run 就撞会话顶,表现成「聊一会儿就不肯调工具了」。
+      max-session-total-chars: 10000000
       # 危险操作人工确认总开关。默认开启 —— 关掉后 bash 这类危险工具会直接执行,
       # 只剩 ShellTool 里那份可被引号/变量/换行绕过的正则黑名单,不构成安全边界。
       # 关掉的是「执行前拦一道」,不是审计 —— 工具调用照常记 ai_chat_message 与时间线。
@@ -249,6 +271,12 @@ ai:
       # 单个工具执行超时(毫秒),超时该工具返回错误响应,不阻塞整轮。
       # 含同轮只有 1 个 tool_call 的路径(不再内联绕过超时)。
       tool-execution-timeout-ms: 30000
+      # 工具循环的防死循环断路(不是业务上限 —— 业务上限是 ai.chat.tool.max-rounds)。
+      # 模型与工具可能形成稳定环(工具结果总把模型推回再调一次),那种 run 不会自己停。
+      # 业务轮次上限关掉后,这是唯一按次数拦截的东西,其余兜底都按时间或体积算。
+      # 默认 1000:正常长编码任务碰不到(pi 的实践里几十到一百多轮),
+      # 死循环却会在几分钟内撞上,不必等满 max-duration-seconds。0 = 完全不限。
+      max-tool-loop-iterations: 1000
       # 交互对话:同一用户每窗口允许创建的 Run 数(REST 与 WebSocket 共用)。<=0 关闭
       create-rate-limit: 20
       # 定时任务独立配额,不与对话抢窗口
@@ -275,8 +303,12 @@ ai:
       # (心跳/stale 只覆盖进程死亡,进程活着时心跳照常更新、stale 永不触发)。
       # 须大于 llm-idle + tool-batch + compact 各超时的典型组合。<=0 关闭
       max-duration-seconds: 1800
-    # ai_model.context_window 未配置时的兜底值(保守取值,避免压缩阈值算错)
-    default-context-window: 32768
+    # ai_model.context_window 未配置时的兜底值。
+    # 取 256K:当前主流模型最低都在这一档。定低的代价很直接 —— 旧值 32768 把 threshold
+    # 算成 2.3 万,没配 context_window 的模型每轮都在压缩,表现像「压缩坏了」。
+    # 但它只是兜底不是替代:真实窗口小于此数的模型(本地小模型)若没配 context_window,
+    # threshold 会高到压缩永不触发,请求直接撑爆上游窗口 —— 正确做法仍是把 ai_model 表配准。
+    default-context-window: 262144
     # 历史加载(timeline)轻量化:TOOL 消息的入参/结果只返回预览,
     # 完整内容按需通过 GET /ai/chat/session/{sessionId}/message/{id}/tool-result 拉取。
     # 长会话消息条数多,全量返回是进入会话慢的主要来源。
@@ -287,43 +319,60 @@ ai:
     context:
       # 工具往返是否进 LLM 上下文(跨轮保留)。
       # true  = assistant(tool_calls)+tool 作为真实消息一直带着,对标 OpenCode/Claude Code。
-      #         模型能回看几轮前读过的文件,代价是上下文增长快得多,依赖下面 clean/compact 两层兜底。
+      #         模型能回看几轮前读过的文件,代价是上下文增长快得多,依赖下面 compact 收敛。
       # false = 维持改造前行为(工具原文只活在当轮,跨轮只剩摘要),用于灰度与回滚。
       # 注意:该开关只影响新写入的行。已落库的历史消息 visible_to_llm 写入即定,
       #      打开开关不会让老会话的工具往返突然回到上下文里。
       tool-messages-in-context: true
-      clean:
-        # 估算超过 预算×此比例 才开始清
-        trigger-ratio: 0.6
-        # 触发清理的绝对上限(token),与 trigger-ratio 算出的线取小。0=只按比例。
-        # 纯比例制在长窗口模型上等于不设防:100 万窗口 ×0.6 = 59.5 万,
-        # 而实测一次浏览器自动化任务的上下文峰值才 9.6 万 —— 清理一次都不触发,
-        # 51 轮工具往返原样堆着被完整重发 51 遍(累计 prompt 339 万)。
-        # 窗口是「能装多少」不是「该装多少」:计费按每次调用的 prompt 走,与窗口无关。
-        trigger-max-tokens: 60000
-        # 保留最近几对工具往返
-        keep: 3
-        # 清不到 当前上下文×此比例 就不清(腾出的太少,不值得打破缓存前缀)。
-        # 基准是当前上下文而非预算:这道闸门问「这次清理值不值」,与窗口多大无关。
-        # 挂在预算上时 100 万窗口的门槛(99,180)比整个上下文(96,387)还高,等于焊死。
-        clear-at-least-ratio: 0.1
-        # true=同时清工具入参(本项目 writeFile 入参是大头)
-        clear-tool-inputs: true
-        # 永不清理的工具名,逗号分隔。
-        # loadSkill 返回的是技能操作指令正文(不是可再取的数据),清掉后模型不知道该怎么做事,
-        # 却仍以为自己加载过技能 —— 对标 OpenCode「skill 类工具永不 prune」。
-        # 追加时保留 loadSkill,例如:loadSkill,yourTool
-        exclude-tools: loadSkill
-      # 历史压缩(跨轮,要调一次 LLM)。与上面的 clean 是两层兜底:
-      # clean 只削工具往返、不花钱、每次工具结果后跑;compact 削对话正文本身、花钱、每轮开始前跑。
+      # 「永不精简」的工具名,逗号分隔 —— 压缩层与溢出兜底层共用同一份(ToolPreservePolicy)。
+      # loadSkill 返回的是技能操作指令正文(不是可再取的数据),摘要成一句话后模型
+      # 仍以为自己加载过技能却拿不到规则 —— 不是精度损失,是行为损坏。
+      # 对标 OpenCode「skill 类工具永不 prune」。追加时保留 loadSkill,例如:loadSkill,yourTool
+      preserve-tools: loadSkill
+      # 历史压缩 —— 上下文收敛的唯一主力(要调一次 LLM)。两处触发:
+      #   ①每轮开始前(ChatTurnRunner,装配之前)
+      #   ②工具循环内每批结果之后(AgentToolLoop,见 in-loop)
+      # ② 是关键:一个 run 内部就能从 0 涨到超窗口(50 轮工具往返 × 每轮几千 token),
+      # 只压 ① 的话长 run 的中段没有任何收敛机制,只能靠 ContextOverflowGuard 整轮丢弃兜底。
+      #
+      # 原先这里还有一层轮内清理(把最旧的工具往返换成占位 + 回写 pruned 标记),已删除:
+      # DbChatMemory 装配时认 pruned 标记,清一次就永久降级,后续每轮都只能看到占位。
+      # 写代码的会话里工具结果就是工作材料,清掉只会让模型重读一遍 —— 多烧一轮往返,
+      # 而重读的 prompt 照样要付钱。摘要是有结构的有损,比占位替换保真得多。
       compact:
         enabled: true
+        # 触发压缩的 token 绝对上限,与比例线(sys_config 的 ai.context.compactThreshold,
+        # 默认 60%)取小。0=只按比例。
+        #
+        # 为什么要有绝对上限:纯比例制在超大窗口模型上等于不设防 —— 1M 窗口、maxOutput
+        # 12.8 万的模型 inputBudget 是 87.2 万,60% 就是 52.3 万,那之前每轮都在重发
+        # 五十多万 token 的 prompt。窗口是「能装多少」不是「该装多少」,计费按每次调用的
+        # prompt 走,与窗口无关。
+        #
+        # 取 20 万:够一个写代码的会话用(对标 Claude Code 约 16 万的实践),又不至于把
+        # 大窗口模型的每轮成本推到五十万以上。与被删掉的 clean.trigger-max-tokens 同源 ——
+        # 那个值的毛病是 6 万太低(读五六个文件就到线),不是「不该有绝对上限」。
+        trigger-max-tokens: 200000
         # 保留最近几轮不压缩(以用户消息计一轮)。
         # 太小会把模型刚做过的事也压掉,它会开始重复劳动;太大则压不出空间。
         keep-recent-turns: 4
         # 压缩调用超时秒数:压缩发生在每轮首 token 之前,挂死会拖死整轮;
         # 压缩是优化不是必需,超时安静跳过本轮。<=0 关闭
         timeout-seconds: 120
+        # 工具循环内压缩总开关。关掉即退回「只在轮开始前压一次」的旧行为,用于灰度与回滚。
+        in-loop: true
+        # 循环内压缩的超时秒数,刻意比上面那条短。
+        # 这里的等待夹在「工具结果已出」与「下一次 LLM 调用」之间,用户看到的是流式输出卡住。
+        # 压缩是优化不是必需 —— 宁可跳过本次(下一批结果之后还有机会),不要让人盯着不动的屏幕。
+        # 约束:必须留在 ai.chat.run.tool-batch-timeout-seconds(600s)之内,别把整批工具拖超时;
+        # 也要计入 ai.chat.run.max-duration-seconds(1800s)的总时长预算 —— 长 run 可能压很多次。
+        in-loop-timeout-seconds: 45
+        # 喂给摘要模型的单条工具结果上限(字符),对齐 pi 的 TOOL_RESULT_MAX_CHARS。
+        # 原先写死 200:一条编译错误、一段 diff、一个失败断言,200 字符只够看到开头,
+        # 摘要模型既判断不出这次调用成没成,也拿不到报错原文往「关键上下文」里抄。
+        # 再往大就是花压缩调用自己的 token 读全文了 —— 压缩是同步调用,
+        # 这笔钱直接加在用户等首 token 的时间上。
+        history-tool-result-chars: 2000
     websocket:
       # 实时事件 WebSocket 允许的握手 Origin。不配置时 Spring 只接受同源握手：
       # 前端 80 端口经代理转发到 8080 会被 403，页面表现为一直连接不上。

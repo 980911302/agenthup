@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -39,6 +40,12 @@ public class ShellTool implements ToolOutcomeAware, UiArtifactAware
     static final int DEFAULT_MAX_LINES = 2000;
     static final int DEFAULT_MAX_BYTES = 50 * 1024;
     static final int MAX_CAPTURE_BYTES = 1024 * 1024;
+
+    /** 被截断输出的全文归档目录(会话工作区内),见 {@link #archiveFullOutput}。 */
+    static final String ARCHIVE_DIR = "truncated";
+
+    /** 同一毫秒内多条命令并行截断时的去重后缀;只要进程内唯一就够,不需要全局单调。 */
+    private static final AtomicLong COUNTER = new AtomicLong();
 
     /**
      * 进程 exit 之后再等管道收尾的宽限。
@@ -346,18 +353,24 @@ public class ShellTool implements ToolOutcomeAware, UiArtifactAware
         sb.append("workDir=").append(workDir).append('\n');
         if (preview.length() < full.length())
         {
-            try
+            String archived = archiveFullOutput(full);
+            int totalLines = countLines(full);
+            int shownLines = countLines(preview);
+            sb.append("[Truncated: showing last ").append(shownLines)
+                .append(" of ").append(totalLines).append(" lines (cap ")
+                .append(DEFAULT_MAX_LINES).append(" lines / ")
+                .append(DEFAULT_MAX_BYTES / 1024).append("KB).");
+            if (archived != null)
             {
-                Path tmp = Files.createTempFile("bash-output-", ".txt");
-                Files.writeString(tmp, full, StandardCharsets.UTF_8);
-                sb.append("[Truncated: last ").append(DEFAULT_MAX_LINES).append(" lines or ")
-                    .append(DEFAULT_MAX_BYTES / 1024).append("KB. Full output: ")
-                    .append(tmp.toAbsolutePath()).append("]\n");
+                // 路径放在最末、紧贴 ']':后面再跟标点,模型很可能把标点一起当成文件名的一部分
+                sb.append(" Read the earlier part with the read tool. Full output: ")
+                    .append(archived);
             }
-            catch (Exception e)
+            else
             {
-                sb.append("[Truncated; failed to save full output: ").append(e.getMessage()).append("]\n");
+                sb.append(" Full output could not be saved; narrow the command's output instead.");
             }
+            sb.append("]\n");
         }
         if (!preview.isEmpty())
         {
@@ -368,6 +381,64 @@ public class ShellTool implements ToolOutcomeAware, UiArtifactAware
             sb.append("(no output)");
         }
         return sb.toString();
+    }
+
+    /**
+     * 截断时把全文落盘,并把<b>模型真能读到的那个路径</b>给它。
+     *
+     * <p>原先落 {@link Files#createTempFile}:文件确实在,但模型永远取不回 ——
+     * {@code read} 经 {@code ProjectPaths.resolve} 解析,会话一绑定,工作区外的绝对路径
+     * 一律「路径必须位于会话工作区内」。等于告诉模型「全文在这」却不给钥匙,
+     * 它只能重跑一遍命令或者放弃。所以落到会话工作区里,给<b>相对路径</b>:
+     * 相对路径按 {@code ProjectPaths.cwd} 解析,与这里的落点是同一个基准目录,
+     * 换部署模式(本地 / 远端 tool-mcp-server)也仍然对得上 —— 远端复用的就是本类。
+     *
+     * <p>放 {@code truncated/} 而不是 {@code outputs/}:后者在工作区抽屉里标着
+     * 「AI 生成文件」,是给用户看的交付物,混进 bash 日志会把那份清单变成垃圾场。
+     *
+     * @return 工作区相对路径;未绑定会话(单测/非会话调用)时退回临时文件绝对路径;落盘失败返回 null
+     */
+    private String archiveFullOutput(String full)
+    {
+        String name = "bash-" + System.currentTimeMillis() + "-"
+                + Long.toHexString(COUNTER.incrementAndGet()) + ".txt";
+        try
+        {
+            if (WorkspaceContext.getOrNull() != null)
+            {
+                Path dir = ProjectPaths.cwd(aiToolProperties).resolve(ARCHIVE_DIR);
+                Files.createDirectories(dir);
+                Files.writeString(dir.resolve(name), full, StandardCharsets.UTF_8);
+                return ARCHIVE_DIR + "/" + name;
+            }
+            Path tmp = Files.createTempFile("bash-output-", ".txt");
+            Files.writeString(tmp, full, StandardCharsets.UTF_8);
+            return tmp.toAbsolutePath().toString();
+        }
+        catch (Exception e)
+        {
+            // 落盘失败不能让整条命令的结果报废:预览段照常回给模型,只是没有全文可取回
+            log.warn("bash 全文归档失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** 行数(末尾换行不额外计一行),只用于截断提示里的「显示 X / 共 Y 行」。 */
+    private static int countLines(String s)
+    {
+        if (s == null || s.isEmpty())
+        {
+            return 0;
+        }
+        int n = 1;
+        for (int i = 0; i < s.length(); i++)
+        {
+            if (s.charAt(i) == '\n')
+            {
+                n++;
+            }
+        }
+        return s.endsWith("\n") ? n - 1 : n;
     }
 
     static String tailPreview(String full)

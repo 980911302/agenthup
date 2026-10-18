@@ -253,7 +253,7 @@ public class AgentContextFactory
                     ownerCode, eventSink, operator, tools));
         }
 
-        // 关掉内部执行,工具由 AgentToolLoop 在循环外跑,中间才能插入 ContextCleaner。
+        // 关掉内部执行,工具由 AgentToolLoop 在循环外跑,中间才能插入上下文压缩。
         org.springframework.ai.openai.OpenAiChatOptions chatOptions =
                 buildChatOptions(chatModel, tools, AgentContext.reasoningEnabled(model));
 

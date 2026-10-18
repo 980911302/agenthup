@@ -578,6 +578,18 @@ public class LlmCallCollector
         return turnStart;
     }
 
+    /** 压缩调用记账用:ai_llm_call 的 model_id 归属。 */
+    public Long getModelId()
+    {
+        return modelId;
+    }
+
+    /** 压缩调用记账用:ai_llm_call 的 model_name 归属(配置侧模型名)。 */
+    public String getConfigModelName()
+    {
+        return configModelName;
+    }
+
     public String getConversationId()
     {
         return conversationId;

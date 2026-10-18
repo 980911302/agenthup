@@ -172,6 +172,10 @@ public final class WorkspaceChanges
                     break;
                 }
                 String relative = normalize(normalizedRoot.relativize(file).toString());
+                if (isInternal(relative))
+                {
+                    continue;
+                }
                 try
                 {
                     files.put(relative, new Fingerprint(Files.size(file),
@@ -186,6 +190,18 @@ public final class WorkspaceChanges
         {
         }
         return new Manifest(normalizedRoot, files, truncated);
+    }
+
+    /**
+     * 平台自己写进工作区的文件,不算「这条命令改了什么」。
+     *
+     * <p>{@code truncated/} 装的是 bash 输出被截断时的全文归档({@link ShellTool#ARCHIVE_DIR}):
+     * 每条输出超限的命令都会多出一个文件,算进变更清单的话前端的「本次改动」
+     * 永远挂着一条与用户意图无关的新增。
+     */
+    private static boolean isInternal(String relative)
+    {
+        return relative != null && relative.startsWith(ShellTool.ARCHIVE_DIR + "/");
     }
 
     public static UiArtifact diffArtifact(Manifest before, Manifest after)

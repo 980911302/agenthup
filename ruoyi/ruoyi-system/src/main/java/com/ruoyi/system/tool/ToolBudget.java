@@ -70,7 +70,16 @@ public final class ToolBudget
         public long totalChars() { return totalChars.get(); }
     }
 
+    /** 软:本 run 往返上限。{@code <=0} = 不限。 */
     private final int maxRounds;
+
+    /**
+     * 硬:本 run 往返上限,超了直接中断。{@code <=0} = 不限。
+     *
+     * <p>两道轮次闸都关掉时,run 的收敛改由「工具输出字符上限 + prompt token 比例 +
+     * Run 总时长({@code ai.chat.run.max-duration-seconds})」承担,外加
+     * {@code AgentToolLoop} 的 {@code max-tool-loop-iterations} 防死循环断路。
+     */
     private final int hardMaxRounds;
     private final long maxTotalChars;
     private final int maxResultChars;
@@ -281,9 +290,9 @@ public final class ToolBudget
         lastToolName.set(toolName);
         lastPromptAgent.set(agentId);
 
-        // 1) 硬:轮次(per-agent:子的往返不占父的配额)
+        // 1) 硬:轮次(per-agent:子的往返不占父的配额)。<=0 = 不限,与下面的会话级写法一致。
         int n = roundsOf(agentId).get();
-        if (n > hardMaxRounds)
+        if (hardMaxRounds > 0 && n > hardMaxRounds)
         {
             return hard(ExhaustReason.ROUNDS_OR_CHARS);
         }
@@ -338,8 +347,9 @@ public final class ToolBudget
             }
         }
 
-        // 6) 软:本 run 轮次/字符
-        if (n > maxRounds || totalChars.get() > maxTotalChars)
+        // 6) 软:本 run 轮次/字符。轮次 <=0 = 不限(对标 pi:它的 agent loop 没有迭代计数器,
+        // 靠模型自停 / 工具 terminate / 用户中断收尾)。字符上限仍然生效,它是兜底。
+        if ((maxRounds > 0 && n > maxRounds) || totalChars.get() > maxTotalChars)
         {
             return softOrHard(ExhaustReason.ROUNDS_OR_CHARS);
         }
@@ -401,10 +411,16 @@ public final class ToolBudget
         return hardRoundsExceeded(null);
     }
 
-    /** 轮次是否已过硬顶(per-agent);供流内闸口用:纯生成轮(无工具调用)不会触发 acquire。 */
+    /**
+     * 轮次是否已过硬顶(per-agent);供流内闸口用:纯生成轮(无工具调用)不会触发 acquire。
+     *
+     * <p><b>这里和 {@link #acquire} 是两条独立的路</b>,{@code <=0 = 不限} 必须两边都写。
+     * 漏掉这一处时,只说话不调工具的第一轮就会被 {@code 1 > 0} 判成超限 ——
+     * 表现是每个 run 刚回一段话就「模型往返已过硬上限(1 轮)」。
+     */
     public boolean hardRoundsExceeded(Long agentId)
     {
-        return roundsOf(agentId).get() > hardMaxRounds;
+        return hardMaxRounds > 0 && roundsOf(agentId).get() > hardMaxRounds;
     }
 
     /**

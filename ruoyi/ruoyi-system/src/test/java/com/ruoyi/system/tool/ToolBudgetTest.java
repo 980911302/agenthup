@@ -25,6 +25,83 @@ class ToolBudgetTest
         return new ToolBudget(MAX_ROUNDS, HARD_MAX_ROUNDS, MAX_TOTAL_CHARS, MAX_RESULT_CHARS);
     }
 
+    /**
+     * {@code max-rounds: 0} = 不限。
+     *
+     * <p>0 曾经是个陷阱:判定写的是 {@code n > maxRounds},0 会让第一轮就判定耗尽。
+     * 对标 pi(它的 agent loop 根本没有迭代计数器)把轮次闸关掉时,必须是真的不限。
+     */
+    @Test
+    void zeroMaxRounds_meansUnlimited()
+    {
+        ToolBudget budget = new ToolBudget(0, 0, MAX_TOTAL_CHARS, MAX_RESULT_CHARS);
+        for (int i = 0; i < 300; i++)
+        {
+            budget.beginRound();
+            assertEquals(ToolBudget.Verdict.ALLOW, budget.acquire(), "round " + i);
+        }
+    }
+
+    /**
+     * {@code hardRoundsExceeded} 是独立于 {@link ToolBudget#acquire} 的<b>第二条路</b>
+     * —— 流内闸口用它,纯生成轮(模型只说话、不调工具)根本不会触发 acquire。
+     *
+     * <p>这条路上漏掉 {@code <=0 = 不限} 的后果:只回一段话的第一轮被 {@code 1 > 0}
+     * 判成超限,每个 run 刚开口就「模型往返已过硬上限(1 轮)」。
+     */
+    @Test
+    void zeroHardMaxRounds_hardRoundsExceededStaysFalse()
+    {
+        ToolBudget budget = new ToolBudget(0, 0, MAX_TOTAL_CHARS, MAX_RESULT_CHARS);
+        for (int i = 0; i < 100; i++)
+        {
+            budget.beginRound();
+            assertFalse(budget.hardRoundsExceeded(), "round " + i);
+            assertFalse(budget.hardRoundsExceeded(7L), "round " + i + " per-agent");
+        }
+    }
+
+    /** 配了正数硬顶时这条路仍要正常拦,别为了支持 0 把闸门整个关死。 */
+    @Test
+    void positiveHardMaxRounds_hardRoundsExceededStillFires()
+    {
+        ToolBudget budget = new ToolBudget(0, 3, MAX_TOTAL_CHARS, MAX_RESULT_CHARS);
+        for (int i = 0; i < 3; i++)
+        {
+            budget.beginRound();
+        }
+        assertFalse(budget.hardRoundsExceeded(), "3 轮不算超");
+        budget.beginRound();
+        assertTrue(budget.hardRoundsExceeded(), "第 4 轮应判超");
+    }
+
+    /**
+     * 轮次关掉<b>不等于</b>预算全关:字符上限仍然是兜底,否则失控的 run 没有任何体积闸。
+     */
+    @Test
+    void zeroMaxRounds_stillEnforcesCharCap()
+    {
+        ToolBudget budget = new ToolBudget(0, 0, 1000, MAX_RESULT_CHARS);
+        budget.beginRound();
+        assertEquals(ToolBudget.Verdict.ALLOW, budget.acquire());
+        budget.recordResult(1500);
+        budget.beginRound();
+        assertEquals(ToolBudget.Verdict.SOFT_EXCEEDED, budget.acquire(),
+                "字符超了仍要拦,轮次不限只针对次数");
+    }
+
+    /** 负数与 0 同义,防止有人写 -1 表示不限时反而变成「每轮都耗尽」。 */
+    @Test
+    void negativeMaxRounds_sameAsZero()
+    {
+        ToolBudget budget = new ToolBudget(-1, -1, MAX_TOTAL_CHARS, MAX_RESULT_CHARS);
+        for (int i = 0; i < 50; i++)
+        {
+            budget.beginRound();
+            assertEquals(ToolBudget.Verdict.ALLOW, budget.acquire(), "round " + i);
+        }
+    }
+
     @Test
     void sameRound_multipleAcquire_roundsOnlyOnce()
     {
