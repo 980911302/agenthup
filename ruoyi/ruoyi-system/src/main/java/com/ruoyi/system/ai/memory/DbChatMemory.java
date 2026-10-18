@@ -135,6 +135,23 @@ public class DbChatMemory implements ChatMemory
         // 压缩触发留到第二段(ContextCompactor),本段只 add 不压缩
     }
 
+    /**
+     * 摘要的包装,照搬 pi 的 {@code COMPACTION_SUMMARY_PREFIX / SUFFIX}。
+     *
+     * <p><b>关键是那句「这之前的历史已被压缩成下面的摘要」</b>。原先只写「【前情提要】」,
+     * 模型并不知道它前面的历史已经不在了 —— 可能按残缺印象继续往下做(以为自己读过某个
+     * 文件、记得某个结论)。明确告知之后它会主动重读文件确认,这是压缩深度大时
+     * (target 只保留 2 万 token)唯一能指望的补偿行为。
+     *
+     * <p>用 pi 的英文原文而不是译文:摘要正文是中文,包装是给模型看的结构标记,
+     * 照搬能保证与 pi 的行为一致,也省掉一次「译得准不准」的争论。
+     */
+    private static final String COMPACTION_SUMMARY_PREFIX =
+            "The conversation history before this point was compacted into the following summary:"
+                    + "\n\n<summary>\n";
+
+    private static final String COMPACTION_SUMMARY_SUFFIX = "\n</summary>";
+
     @Override
     public List<Message> get(String conversationId)
     {
@@ -151,7 +168,8 @@ public class DbChatMemory implements ChatMemory
             // 前情提要必须是 UserMessage,不能用 SystemMessage:MessageChatMemoryAdvisor 会把
             // 第一条 SystemMessage 提到索引 0,把真正的 system prompt 挤到后面 ——
             // 每轮都可能变的摘要占住请求最前缀,整条历史的上游 KV-cache 全废。
-            result.add(new UserMessage("【前情提要】" + summary.getContent()));
+            result.add(new UserMessage(
+                    COMPACTION_SUMMARY_PREFIX + summary.getContent() + COMPACTION_SUMMARY_SUFFIX));
             fromId = summary.getMessageId();
         }
         // 2. 取压缩点之后的全部可见、非 SUMMARY 消息。容量只按 token 预算控制，

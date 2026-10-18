@@ -64,10 +64,15 @@ class DbChatMemoryVisibleFilterTest extends ChatMessageMapperTestSupport
         session.commit();
 
         List<Message> msgs = chatMemory.get(conv);
-        // 第一条应是摘要 SystemMessage,其次是新 USER
+        // 第一条应是摘要(UserMessage,不能用 SystemMessage —— 见 DbChatMemory.get 注释),其次是新 USER
         assertEquals(2, msgs.size(), "应为摘要 + 新 USER");
-        assertTrue(msgs.get(0).getText().contains("前情提要"),
-                "首条应是前情提要 SystemMessage");
+        String first = msgs.get(0).getText();
+        assertTrue(first.contains("前情提要"), "首条应带摘要正文");
+        // 照搬 pi 的包装:必须明确告诉模型「这之前的历史已被压缩」,否则它会按残缺印象继续做事
+        assertTrue(first.contains("compacted into the following summary"),
+                "摘要必须声明历史已被压缩: " + first);
+        assertTrue(first.contains("<summary>") && first.contains("</summary>"),
+                "摘要正文要包在 <summary> 标签里: " + first);
     }
 
     /**
