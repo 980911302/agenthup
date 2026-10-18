@@ -21,6 +21,7 @@ import com.ruoyi.common.core.page.TableDataInfo;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.system.ai.app.AppBuildService;
+import com.ruoyi.system.ai.appdata.AppDataService;
 import com.ruoyi.system.ai.app.AppPageBridge;
 import com.ruoyi.system.ai.app.AiAppPreviewService;
 import com.ruoyi.system.ai.app.AiAppPublishProperties;
@@ -55,6 +56,9 @@ public class AiAppController extends BaseController
 
     @Autowired
     private AppBuildService appBuildService;
+
+    @Autowired
+    private AppDataService appDataService;
 
     @Autowired
     private AiAppPreviewService aiAppPreviewService;
@@ -109,6 +113,11 @@ public class AiAppController extends BaseController
         result.put("publishEnabled", aiAppPublishProperties.isEnabled());
         result.put("publishSuffix", aiAppPublishProperties.getDomainSuffix());
         result.put("maxPerUser", aiAppPublishProperties.getMaxPerUser());
+        // 发布页是纯静态站点,没有宿主 postMessage 注入、拿不到应用令牌,读数据层的应用
+        // 发到公网后必然读不到数据(见 CLAUDE.md 决策 16)。这里把「它到底用没用数据层」
+        // 告诉前端,让发布弹层先说清楚,而不是等用户发完了在公网页面上看到一段
+        // 给开发者写的报错(data.ts 里那句「请通过平台打开应用」)。
+        result.put("usesAppData", hasAppDataTables(appId));
         return result;
     }
 
@@ -151,6 +160,25 @@ public class AiAppController extends BaseController
             throw new ServiceException("只有应用归属人可以重新构建");
         }
         return success(appBuildService.build(app));
+    }
+
+    /**
+     * 这个应用有没有建过数据表。
+     *
+     * <p>判据用「有没有表」而不是扫源码:模版自带 src/data.ts,文件存在并不代表用了。
+     * app-data 整套没部署时 listTables 会抛异常 —— 那种环境根本谈不上「发布后数据不可用」,
+     * 吞掉返回 false,不要为此弹一个没意义的警告。
+     */
+    private boolean hasAppDataTables(Long appId)
+    {
+        try
+        {
+            return appId != null && !appDataService.listTables(appId).isEmpty();
+        }
+        catch (Exception e)
+        {
+            return false;
+        }
     }
 
     /** 下线:删除发布台账与发布目录,域名随之释放给别的应用 */

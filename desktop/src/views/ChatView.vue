@@ -369,8 +369,13 @@ async function newProjectChat(projectId) {
 
 async function loadSessions() {
   try {
+    // sessionType 必须显式传:后端 /session/list 只按 userId 锁,不限类型,
+    // 不传就会把应用助手(app_runtime / app_runtime_preview)和定时任务(job)的会话
+    // 一起返回。下面那句 projectId == null 拦不住它们 —— 应用绑在会话上时(见
+    // AppBuildDirResolver 的 projectId/sessionId 二选一),助手会话本来就没有 projectId。
     const res = await listSession({
       pageNum: 1, pageSize: 100,
+      sessionType: 'chat',
       projectId: undefined
     })
     const rows = res.rows || []
@@ -1160,7 +1165,17 @@ onBeforeUnmount(() => {
     position: relative !important;
     inset: auto !important;
     width: 100% !important;
-    height: 100% !important;
+    /*
+     * 用 flex + min-height: 0 代替 height: 100%。
+     *
+     * 这是 flex 子项能不能滚的关键:flex 子项默认 min-height: auto,内容一长就
+     * 「不小于内容高度」,于是 height: 100% 形同虚设 —— 抽屉被撑破容器,它内部那个
+     * overflow: auto 的列表也跟着被撑高,滚动条永远不出现(文件多了就只能看到前面几屏)。
+     * min-height: 0 允许它收缩到容器高度,内部才会真正出现滚动。
+     */
+    flex: 1 1 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
     transform: none !important;
     box-shadow: none !important;
     border-left: none !important;

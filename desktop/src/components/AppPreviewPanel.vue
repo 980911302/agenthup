@@ -94,6 +94,7 @@ async function loadPublishState() {
     const res = await getAppPublish(appId)
     publishRecord.value = res?.data || null
     if (res?.publishSuffix) publishSuffix.value = res.publishSuffix
+    usesAppData.value = !!res?.usesAppData
   } catch (error) {
     publishRecord.value = null
   }
@@ -285,6 +286,14 @@ const unpublishing = ref(false)
 const publishRecord = ref(null)
 const publishSuffix = ref('')
 const publishDomain = ref('')
+/**
+ * 这个应用建过数据表 —— 发布成公网站点后读不到。
+ *
+ * <p>公网页是匿名静态站,没有宿主 postMessage 注入、拿不到应用令牌(见 CLAUDE.md 决策 16),
+ * data.ts 会直接抛「没有拿到宿主上下文」。与其让人发完了在线上看到一段给开发者写的报错,
+ * 不如在发布弹层先说清楚。
+ */
+const usesAppData = ref(false)
 
 function openPublish() {
   const appId = effectiveAppId.value
@@ -296,6 +305,7 @@ function openPublish() {
   getAppPublish(appId).then(res => {
     publishRecord.value = res?.data || null
     if (res?.publishSuffix) publishSuffix.value = res.publishSuffix
+    usesAppData.value = !!res?.usesAppData
     if (!publishDomain.value && publishRecord.value?.subdomain) {
       publishDomain.value = publishRecord.value.subdomain
     }
@@ -655,6 +665,22 @@ defineExpose({ reload })
                 <p class="app-hint">
                   同平台<b>已登录</b>的人打开就能用,<b>每人有自己的助手与历史</b>(互不可见)。
                   没登录会先去登录,登录后自动回到这个应用。
+                </p>
+              </div>
+
+              <div v-if="usesAppData" class="app-sheet__section app-sheet__warn">
+                <div class="app-sheet__warn-head">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 9v4"/><path d="M12 17h.01"/>
+                    <path d="M10.3 3.9L2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>
+                  </svg>
+                  <span>这个应用读数据表,公网版会是空的</span>
+                </div>
+                <p class="app-hint">
+                  公网页是匿名静态站,拿不到你的登录身份,也就读不到应用数据
+                  (页面会显示「没有拿到宿主上下文」)。
+                  要让别人看到数据,用上面的<b>内部协作链接</b> —— 同平台登录后打开,数据正常。
+                  公网发布适合<b>不依赖数据的展示型页面</b>。
                 </p>
               </div>
 
@@ -1152,6 +1178,33 @@ defineExpose({ reload })
   padding: 12px;
   border-radius: var(--radius, 12px);
   background: var(--ai-card-off, #f7faff);
+}
+
+.app-sheet__warn {
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid rgba(180, 83, 9, 0.22);
+  border-radius: var(--radius, 12px);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.app-sheet__warn-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.app-sheet__warn-head svg {
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+}
+
+.app-sheet__warn .app-hint {
+  color: var(--ink-soft, #5b6478);
 }
 
 .app-sheet__label {
