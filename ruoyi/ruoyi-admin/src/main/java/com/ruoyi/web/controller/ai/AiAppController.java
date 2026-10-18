@@ -271,27 +271,30 @@ public class AiAppController extends BaseController
     }
 
     /**
-     * 已发布站点上的写请求:明确拒绝,而不是靠「{@link #site} 只映射了 GET」隐式 405。
+     * 已发布站点上的写请求(POST/PUT/PATCH/DELETE)。
      *
-     * <p>没有这个映射时,写请求会撞到 RuoYi 的全局异常处理器,拿到一个
-     * {@code {"msg":"Request method 'POST' is not supported","code":500}} 且 HTTP 200 ——
-     * 应用侧会把它当数据解析,错得莫名其妙。这里给一句人话和一个正确的状态码。
+     * <p>{@link #site} 只映射 GET,写方法要单独在这里接住 —— 否则会撞到 RuoYi 的
+     * 全局异常处理器,拿到一个 {@code {"msg":"Request method 'POST' is not supported"}}
+     * 且 HTTP 200 的响应,应用侧把它当数据解析,错得莫名其妙。
      */
     @RequestMapping(value = "/site/" + AppPublicDataProxy.PATH_PREFIX + "**",
             method = { RequestMethod.POST, RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE })
-    public void publicDataWriteRejected(HttpServletResponse response) throws IOException
+    public void siteData(HttpServletRequest request, HttpServletResponse response) throws IOException
     {
-        response.reset();
-        response.setHeader("Cache-Control", "no-store");
-        writeJson(response, HttpServletResponse.SC_METHOD_NOT_ALLOWED,
-                "公网版是只读的:要写数据请在平台里打开这个应用");
+        // 这个映射只匹配 /site/app-data/**,取出 app-data/ 之后的部分交给同一套代理
+        String uri = request.getRequestURI();
+        int at = uri.indexOf("/site/");
+        String relative = at < 0 ? "" : uri.substring(at + "/site/".length());
+        servePublicData(request, response, relative);
     }
 
     /**
-     * 已发布站点的公开**只读**数据。
+     * 已发布站点的公网数据。
      *
-     * <p>归属由请求 Host 反查,不由页面自称;只接 GET(写方法在 {@link #site} 上就没有映射),
-     * 令牌在服务端现签现用、不下发到页面。详见 {@link AppPublicDataProxy}。
+     * <p>归属由请求 Host 反查,不由页面自称;令牌在服务端现签现用、不下发到页面。
+     *
+     * <p><b>读写都放行,这一层不做人的鉴权</b>:公网请求没有平台身份,想限制谁能动
+     * 得由应用自己做(自建用户表与登录)。详见 {@link AppPublicDataProxy}。
      */
     private void servePublicData(HttpServletRequest request, HttpServletResponse response, String relative)
             throws IOException
@@ -302,7 +305,7 @@ public class AiAppController extends BaseController
         response.setHeader("Referrer-Policy", "no-referrer");
         if (!appPublicDataProxy.enabled())
         {
-            writeJson(response, HttpServletResponse.SC_FORBIDDEN, "这个站点没有开放公开数据访问");
+            writeJson(response, HttpServletResponse.SC_FORBIDDEN, "这个站点没有开放公网数据访问");
             return;
         }
         Long appId = aiAppPublishService.resolvePublishedAppId(request.getServerName());
@@ -311,8 +314,15 @@ public class AiAppController extends BaseController
             writeJson(response, HttpServletResponse.SC_NOT_FOUND, "这个地址没有对应的应用站点");
             return;
         }
-        AppPublicDataProxy.ProxyResponse proxied =
-                appPublicDataProxy.get(appId, relative, request.getQueryString());
+        byte[] body = readLimitedBody(request);
+        if (body == null)
+        {
+            writeJson(response, HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, "请求体过大");
+            return;
+        }
+        AppPublicDataProxy.ProxyResponse proxied = appPublicDataProxy.forward(appId,
+                request.getMethod(), relative, request.getQueryString(), body,
+                request.getHeader("Prefer"));
         response.setStatus(proxied.status());
         response.setContentType(proxied.contentType());
         response.setContentLength(proxied.body().length);
@@ -321,7 +331,26 @@ public class AiAppController extends BaseController
             // PostgREST 的分页总数靠它,应用侧要读
             response.setHeader("Content-Range", proxied.contentRange());
         }
+        if (proxied.location() != null)
+        {
+            response.setHeader("Location", proxied.location());
+        }
+        if (proxied.preferenceApplied() != null)
+        {
+            response.setHeader("Preference-Applied", proxied.preferenceApplied());
+        }
         response.getOutputStream().write(proxied.body());
+    }
+
+    /** 读请求体,超过上限返回 null(别让公网请求把整个进程的内存吃掉) */
+    private byte[] readLimitedBody(HttpServletRequest request) throws IOException
+    {
+        if (request.getContentLengthLong() > AppPublicDataProxy.MAX_REQUEST_BYTES)
+        {
+            return null;
+        }
+        byte[] body = request.getInputStream().readNBytes(AppPublicDataProxy.MAX_REQUEST_BYTES + 1);
+        return body.length > AppPublicDataProxy.MAX_REQUEST_BYTES ? null : body;
     }
 
     private void writeJson(HttpServletResponse response, int status, String message) throws IOException

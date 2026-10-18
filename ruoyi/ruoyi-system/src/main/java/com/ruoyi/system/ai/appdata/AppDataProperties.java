@@ -63,25 +63,27 @@ public class AppDataProperties
     private String internalUrl = "http://127.0.0.1:3100";
 
     /**
-     * 已发布到公网的站点能否**只读**访问自己的应用数据,默认开。
+     * 已发布到公网的站点能否访问自己的应用数据(读写),默认开。
      *
      * <p>开着时公网页请求同源的 {@code /app-data/**},平台按请求 Host 认出是哪个应用,
-     * 用该应用的只读角色代打 PostgREST。能看不能改:HTTP 方法只放 GET,
-     * 角色只有 select 权限,两道都卡住。
+     * 用该应用的公网角色代打 PostgREST。增删改查都放行。
      *
-     * <p><b>这意味着已发布应用的数据对任何拿到公网链接的人可见</b>。
-     * 不希望如此就关掉(页面会退回「没有拿到宿主上下文」),或者干脆别发布到公网,
+     * <p><b>平台这一层不做人的鉴权</b>:公网请求没有平台身份,所以拿到链接的任何人
+     * 都能读、也能改这个应用的数据。这是刻意的 —— 想限制谁能动,由**应用自己**实现
+     * (自建用户表与登录,同 Supabase anon key 那套路子)。
+     *
+     * <p>不接受这个前提就关掉(公网页会退回「没有拿到宿主上下文」),
      * 改用发布弹层里的内部协作链接 —— 那条路要平台登录,读写都正常。
      */
-    private boolean publicReadEnabled = true;
+    private boolean publicAccessEnabled = true;
 
     /**
-     * 公开只读令牌有效期秒数,默认 120。
+     * 公网站点令牌有效期秒数,默认 120。
      *
      * <p>它只在平台进程内存活(签出来就立刻用于一次代理请求),不经过浏览器,
      * 所以可以取得很短;短到即使在日志里漏出来也基本没有利用窗口。
      */
-    private long publicReadTokenTtlSeconds = 120L;
+    private long publicTokenTtlSeconds = 120L;
 
     public boolean isEnabled()
     {
@@ -163,23 +165,23 @@ public class AppDataProperties
         this.internalUrl = internalUrl;
     }
 
-    public boolean isPublicReadEnabled()
+    public boolean isPublicAccessEnabled()
     {
-        return publicReadEnabled;
+        return publicAccessEnabled;
     }
 
-    public void setPublicReadEnabled(boolean publicReadEnabled)
+    public void setPublicAccessEnabled(boolean publicAccessEnabled)
     {
-        this.publicReadEnabled = publicReadEnabled;
+        this.publicAccessEnabled = publicAccessEnabled;
     }
 
-    public long getPublicReadTokenTtlSeconds()
+    public long getPublicTokenTtlSeconds()
     {
-        return publicReadTokenTtlSeconds;
+        return publicTokenTtlSeconds;
     }
 
-    public void setPublicReadTokenTtlSeconds(long publicReadTokenTtlSeconds)
+    public void setPublicTokenTtlSeconds(long publicTokenTtlSeconds)
     {
-        this.publicReadTokenTtlSeconds = publicReadTokenTtlSeconds;
+        this.publicTokenTtlSeconds = publicTokenTtlSeconds;
     }
 }

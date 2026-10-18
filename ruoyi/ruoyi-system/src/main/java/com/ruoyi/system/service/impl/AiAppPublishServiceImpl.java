@@ -130,15 +130,15 @@ public class AiAppPublishServiceImpl implements IAiAppPublishService
             String oldDomain = existing == null ? null : existing.getDomain();
             requireDomainAvailable(domain, appId, existing, userId);
 
-            // 公开只读角色:2026-10-19 之前供给的应用没有它,发布时补一刀。
-            // 失败不挡发布 —— 站点本身能发出去,只是公网读不到数据(页面照旧报没有上下文)。
+            // 公网站点角色:2026-10-19 之前供给的应用没有它,发布时补一刀。
+            // 失败不挡发布 —— 站点本身能发出去,只是公网用不了数据(页面照旧报没有上下文)。
             try
             {
-                appDataService.ensurePublicReader(appId);
+                appDataService.ensurePublicRole(appId);
             }
             catch (RuntimeException e)
             {
-                log.warn("补建公开只读角色失败,公网站点将读不到数据: appId={} cause={}", appId, e.getMessage());
+                log.warn("补建公网站点角色失败,公网站点将用不了数据: appId={} cause={}", appId, e.getMessage());
             }
 
             Path buildDir = appBuildDirResolver.resolveBuildDir(app);

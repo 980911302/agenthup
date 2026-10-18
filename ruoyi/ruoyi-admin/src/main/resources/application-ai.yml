@@ -133,15 +133,21 @@ ruoyi:
       # PostgREST 的内部地址,平台服务端代打数据面时用(不下发给浏览器)。
       # 容器里填服务名,宿主机填 127.0.0.1:3100。
       internal-url: ${AI_APP_DATA_INTERNAL_URL:http://127.0.0.1:3100}
-      # 已发布到公网的站点能否只读访问自己的应用数据(默认开)。
-      # 开着时公网页请求同源的 /app-data/**,平台按 Host 认出应用、用只读角色代打 PostgREST:
-      # 能看不能改(HTTP 只放 GET + 角色只有 select,两道都卡)。令牌不下发到页面,
-      # PostgREST 也不必公网暴露。代价是:拿到公网链接的任何人都能看到这个应用的数据。
-      # 不希望如此就设 false —— 公网页会退回「没有拿到宿主上下文」,
-      # 要给人用就发内部协作链接(要平台登录,读写都正常)。
-      public-read-enabled: ${AI_APP_DATA_PUBLIC_READ_ENABLED:true}
-      # 公开只读令牌有效期秒数。它只在平台进程内活一次请求,不经过浏览器,所以取得很短。
-      public-read-token-ttl-seconds: 120
+      # 已发布到公网的站点能否访问自己的应用数据(读写,默认开)。
+      # 开着时公网页请求同源的 /app-data/**,平台按 Host 认出应用、用该应用的公网角色
+      # 代打 PostgREST。令牌不下发到页面,PostgREST 也不必公网暴露。
+      #
+      # 【前提,必须清楚】平台这一层不做人的鉴权:公网请求没有平台身份,
+      # 拿到链接的任何人都能读、也能改这个应用的数据。想限制谁能动,
+      # 由应用自己实现(自建用户表与登录,同 Supabase anon key 那套路子)。
+      # 不接受就设 false —— 公网页退回「没有拿到宿主上下文」,
+      # 改发内部协作链接(要平台登录,读写都正常)。
+      #
+      # 焊死的只是作用域:schema 按 Host 设定、路径只允许单段表名(rpc/ 拒)、
+      # 角色没有 DDL 与 truncate。这几条与「谁能访问」无关,是防止越界动到别的应用。
+      public-access-enabled: ${AI_APP_DATA_PUBLIC_ACCESS_ENABLED:true}
+      # 公网站点令牌有效期秒数。它只在平台进程内活一次请求,不经过浏览器,所以取得很短。
+      public-token-ttl-seconds: 120
 
     # ------------------------------------------------------------
     # 「应用」线(绑定 com.ruoyi.system.ai.app.AiAppProperties)

@@ -61,14 +61,26 @@ public class AppDataService
     static final String ROLE_SUFFIX = "_owner";
 
     /**
-     * 公开只读角色后缀。
+     * 公网站点角色后缀。
      *
-     * <p>给「已发布到公网的站点」用:只 grant select,拿不到 insert/update/delete。
-     * 令牌**不下发到页面** —— 公网页请求同源的 {@code /app-data/**},平台在服务端
-     * 用这个角色的短时令牌代打 PostgREST(见 AppPublicDataProxy),
-     * 所以 PostgREST 不必公网暴露,页面也拿不到任何可写的凭证。
+     * <p>给「已发布到公网的站点」用,**读写都给**(select/insert/update/delete),
+     * 但不给 DDL —— 建表改表仍然只能走控制面的受限 DDL。
+     *
+     * <p><b>这意味着拿到公网链接的任何人都能改这个应用的数据</b>:公网请求没有平台身份,
+     * 平台这一层不做人的鉴权。想限制谁能动,由**应用自己**实现(自建用户表与登录,
+     * 同 Supabase anon key 那套路子)。不要在这里假设平台会替应用挡住什么。
+     *
+     * <p>令牌仍然**不下发到页面**:公网页请求同源的 {@code /app-data/**},平台在服务端
+     * 用这个角色的短时令牌代打 PostgREST(见 AppPublicDataProxy),所以 PostgREST
+     * 不必公网暴露,页面手里那枚 appToken 是占位字符串。
+     *
+     * <p>历史:2026-10-19 这个角色曾是只读的 {@code _reader};同日改为读写并换名,
+     * 老角色由 {@link #publicRoleGrants} 顺手清掉。
      */
-    static final String READER_SUFFIX = "_reader";
+    static final String PUBLIC_SUFFIX = "_public";
+
+    /** 2026-10-19 当天短暂存在过的只读角色,供给时顺手清理 */
+    private static final String LEGACY_READER_SUFFIX = "_reader";
 
     /** PostgREST 的连接角色,供给时把应用角色授予它(deploy/supabase/docker-compose.yml) */
     static final String AUTHENTICATOR_ROLE = "authenticator";
@@ -162,44 +174,74 @@ public class AppDataService
         statements.add("alter default privileges in schema " + schema + " grant all on tables to " + role);
         statements.add("alter default privileges in schema " + schema + " grant all on sequences to " + role);
         statements.add("grant " + role + " to " + quote(AUTHENTICATOR_ROLE));
-        statements.addAll(publicReaderGrants(appId));
+        statements.addAll(publicRoleGrants(appId));
         statements.addAll(reloadNotifications());
         return statements;
     }
 
     /**
-     * 公开只读角色的建角色 + 授权语句(不含 advisory lock 与 reload,便于被供给语句内联)。
+     * 公网站点角色的建角色 + 授权语句(不含 advisory lock 与 reload,便于被供给语句内联)。
      *
-     * <p>只 {@code grant select}:公网站点能看,不能改。序列不授权 —— 只读用不上,
-     * 给了反而让「只读」这件事在权限表上不再一眼可证。
+     * <p>读写都给,但<b>不给 truncate、不给 DDL</b>:公网页能增删改查行,
+     * 清空整表或改表结构仍然只能走控制面。序列也要 usage —— 用 {@code serial} 建的表
+     * insert 时要取 nextval,不给的话写入会报权限错(identity 列不受影响,
+     * 但两种建表方式都存在,统一给掉省得分情况)。
      */
-    private List<String> publicReaderGrants(long appId)
+    private List<String> publicRoleGrants(long appId)
     {
         String schema = quote(schemaName(appId));
-        String rawReader = readerRoleName(appId);
-        String reader = quote(rawReader);
+        String rawPublic = publicRoleName(appId);
+        String publicRole = quote(rawPublic);
+        String rawLegacy = schemaName(appId) + LEGACY_READER_SUFFIX;
         List<String> statements = new ArrayList<>();
-        statements.add("do $$ begin if not exists (select from pg_roles where rolname = '" + rawReader
-                + "') then execute 'create role " + rawReader + " nologin'; end if; end; $$");
-        statements.add("grant usage on schema " + schema + " to " + reader);
-        statements.add("grant select on all tables in schema " + schema + " to " + reader);
-        statements.add("alter default privileges in schema " + schema + " grant select on tables to " + reader);
-        statements.add("grant " + reader + " to " + quote(AUTHENTICATOR_ROLE));
+        statements.add("do $$ begin if not exists (select from pg_roles where rolname = '" + rawPublic
+                + "') then execute 'create role " + rawPublic + " nologin'; end if; end; $$");
+        statements.add("grant usage on schema " + schema + " to " + publicRole);
+        statements.add("grant select, insert, update, delete on all tables in schema "
+                + schema + " to " + publicRole);
+        statements.add("grant usage, select on all sequences in schema " + schema + " to " + publicRole);
+        statements.add("alter default privileges in schema " + schema
+                + " grant select, insert, update, delete on tables to " + publicRole);
+        statements.add("alter default privileges in schema " + schema
+                + " grant usage, select on sequences to " + publicRole);
+        statements.add("grant " + publicRole + " to " + quote(AUTHENTICATOR_ROLE));
+        // 同日短暂存在过的只读角色:留着既没人用,又让「公网用哪个角色」有两个答案。
+        //
+        // 两个坑:
+        // ① 不能用 drop owned by —— 它要求执行者是该角色的成员,超级用户也不例外
+        //    (「Only roles with privileges of role X may drop objects owned by it」),
+        //    所以逐项 revoke;
+        // ② 整段包 exception:这些语句和同一事务里的角色补建在一起,清理失败会把
+        //    补建一起回滚,于是「公网用不了数据」。清不掉就留着,那只是碍眼,不影响功能。
+        statements.add("do $$ begin if exists (select from pg_roles where rolname = '" + rawLegacy + "') then"
+                + " begin"
+                + " execute 'revoke all privileges on all tables in schema " + schema + " from " + rawLegacy + "';"
+                + " execute 'revoke all privileges on all sequences in schema " + schema + " from " + rawLegacy + "';"
+                + " execute 'revoke all privileges on schema " + schema + " from " + rawLegacy + "';"
+                + " execute 'alter default privileges in schema " + schema
+                + " revoke all on tables from " + rawLegacy + "';"
+                + " execute 'alter default privileges in schema " + schema
+                + " revoke all on sequences from " + rawLegacy + "';"
+                + " execute 'revoke " + rawLegacy + " from " + AUTHENTICATOR_ROLE + "';"
+                + " execute 'drop role " + rawLegacy + "';"
+                + " exception when others then null;"
+                + " end;"
+                + " end if; end; $$");
         return statements;
     }
 
     /**
-     * 给**存量**应用补建公开只读角色。
+     * 给**存量**应用补建公网站点角色。
      *
-     * <p>幂等。2026-10-19 之前供给的应用没有 reader 角色,发布时补一刀,
-     * 不必让用户重建应用。
+     * <p>幂等,发布时调一刀:2026-10-19 之前供给的应用没有这个角色,
+     * 当天早些时候供给的则是只读版 —— 两种都由这里收敛到位,不必让用户重建应用。
      */
-    public void ensurePublicReader(long appId)
+    public void ensurePublicRole(long appId)
     {
         requireEnabled();
         requireAppId(appId);
         List<String> statements = withLock(appId);
-        statements.addAll(publicReaderGrants(appId));
+        statements.addAll(publicRoleGrants(appId));
         statements.addAll(reloadNotifications());
         executeStatements(statements);
     }
@@ -210,15 +252,19 @@ public class AppDataService
         requireAppId(appId);
         String rawRole = roleName(appId);
         List<String> statements = withLock(appId);
-        String rawReader = readerRoleName(appId);
+        String rawPublic = publicRoleName(appId);
+        String rawLegacy = schemaName(appId) + LEGACY_READER_SUFFIX;
         statements.add("drop schema if exists " + quote(schemaName(appId)) + " cascade");
         // 先撤销成员关系再删角色,否则仍被 authenticator 引用会删除失败
         statements.add("do $$ begin if exists (select from pg_roles where rolname = '" + rawRole
                 + "') then execute 'revoke " + rawRole + " from " + AUTHENTICATOR_ROLE
                 + "'; execute 'drop role " + rawRole + "'; end if; end; $$");
-        statements.add("do $$ begin if exists (select from pg_roles where rolname = '" + rawReader
-                + "') then execute 'revoke " + rawReader + " from " + AUTHENTICATOR_ROLE
-                + "'; execute 'drop role " + rawReader + "'; end if; end; $$");
+        statements.add("do $$ begin if exists (select from pg_roles where rolname = '" + rawPublic
+                + "') then execute 'revoke " + rawPublic + " from " + AUTHENTICATOR_ROLE
+                + "'; execute 'drop role " + rawPublic + "'; end if; end; $$");
+        statements.add("do $$ begin if exists (select from pg_roles where rolname = '" + rawLegacy
+                + "') then execute 'revoke " + rawLegacy + " from " + AUTHENTICATOR_ROLE
+                + "'; execute 'drop role " + rawLegacy + "'; end if; end; $$");
         statements.addAll(reloadNotifications());
         return statements;
     }
@@ -472,23 +518,23 @@ public class AppDataService
     }
 
     /**
-     * 签发**公开只读**令牌(HS256,role={@code app_{appId}_reader})。
+     * 签发**公网站点**令牌(HS256,role={@code app_{appId}_public},读写)。
      *
      * <p>只给 {@link AppPublicDataProxy} 在服务端代打 PostgREST 用,<b>绝不下发到页面</b>。
-     * 因此有效期取极短的 {@code publicReadTokenTtlSeconds}(默认 120 秒) ——
+     * 因此有效期取极短的 {@code publicTokenTtlSeconds}(默认 120 秒) ——
      * 每次代理请求现签一枚,即使日志里漏出来也很快失效。
      *
      * <p>{@code sub} 固定为 {@code public}:公网访问没有平台身份,写成某个 userId
-     * 会让审计日志里出现「这个人干的」这种假事实。
+     * 会让审计日志里出现「这个人干的」这种假事实。应用自己的用户体系与这里无关。
      */
-    public AppDataToken mintPublicReadToken(long appId)
+    public AppDataToken mintPublicToken(long appId)
     {
         requireEnabled();
         requireAppId(appId);
         Date issuedAt = new Date();
-        Date expiresAt = new Date(issuedAt.getTime() + properties.getPublicReadTokenTtlSeconds() * 1000L);
+        Date expiresAt = new Date(issuedAt.getTime() + properties.getPublicTokenTtlSeconds() * 1000L);
         Map<String, Object> claims = new LinkedHashMap<>();
-        claims.put("role", readerRoleName(appId));
+        claims.put("role", publicRoleName(appId));
         claims.put("app", String.valueOf(appId));
         claims.put("sub", "public");
         claims.put("mode", "public");
@@ -514,10 +560,10 @@ public class AppDataService
         return schemaName(appId) + ROLE_SUFFIX;
     }
 
-    /** 应用的公开只读角色名 */
-    static String readerRoleName(long appId)
+    /** 应用的公网站点角色名(读写) */
+    static String publicRoleName(long appId)
     {
-        return schemaName(appId) + READER_SUFFIX;
+        return schemaName(appId) + PUBLIC_SUFFIX;
     }
 
     private static List<String> reloadNotifications()
