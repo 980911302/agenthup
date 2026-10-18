@@ -63,6 +63,26 @@ public final class AppPageBridge
      */
     public static byte[] injectHtml(byte[] html)
     {
+        return injectHtml(html, null);
+    }
+
+    /**
+     * 注入桥脚本,并可选地在它之前注入一段应用上下文。
+     *
+     * <p><b>上下文注入只给已发布的公网页用</b>。公网页是顶层窗口,没有宿主可以
+     * postMessage,{@code data.ts} 的 {@code getAppContext()} 会在发出第一个请求
+     * <i>之前</i>就 reject(「没有拿到宿主上下文」)—— 光在服务端做数据代理救不了它,
+     * 请求压根发不出来。所以这里给它一份上下文,让它照常走自己的数据通道。
+     *
+     * <p><b>这份上下文里没有真令牌</b>:{@code appToken} 是占位字符串,
+     * {@code apiBase} 是同源相对路径,请求落到平台的只读代理上,由服务端换上真令牌
+     * (见 AppPublicDataProxy)。看到 HTML 里有 appToken 不要误会成凭证泄漏 ——
+     * 它什么都打不开。
+     *
+     * <p>预览页不要传上下文:它有宿主,拿的是 owner 权限的真令牌,走 postMessage。
+     */
+    public static byte[] injectHtml(byte[] html, String contextJson)
+    {
         if (html == null || html.length == 0 || SCRIPT_TAG == null)
         {
             return html;
@@ -72,10 +92,18 @@ public final class AppPageBridge
         {
             return html;
         }
+        String payload = SCRIPT_TAG;
+        if (contextJson != null && !contextJson.isBlank())
+        {
+            // 必须排在桥脚本与应用自身脚本之前;应用脚本是 defer/module,
+            // 这里的内联同步脚本一定先执行,data.ts 第一次取上下文就能命中
+            payload = "<script>window.AGENTHUB_APP_CONTEXT="
+                    + contextJson.replace("</script>", "<\\/script>") + ";</script>" + SCRIPT_TAG;
+        }
         int at = indexOfIgnoreCase(text, "</body>");
         String injected = at >= 0
-                ? text.substring(0, at) + SCRIPT_TAG + text.substring(at)
-                : text + SCRIPT_TAG;
+                ? text.substring(0, at) + payload + text.substring(at)
+                : text + payload;
         return injected.getBytes(StandardCharsets.UTF_8);
     }
 

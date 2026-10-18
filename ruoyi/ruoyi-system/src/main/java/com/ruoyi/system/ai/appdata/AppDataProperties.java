@@ -53,6 +53,36 @@ public class AppDataProperties
      */
     private String publicUrl = "/app-data";
 
+    /**
+     * PostgREST 的**内部**地址,平台服务端代打数据面时用(不下发给浏览器)。
+     *
+     * <p>与 {@link #publicUrl} 的区别:那个是浏览器用的、通常是同源相对路径;这个是
+     * 平台进程能直连的绝对地址(容器网络里是服务名,宿主机是 127.0.0.1:3100)。
+     * 已发布站点的只读数据代理走它 —— 所以 PostgREST 仍然不必对公网暴露。
+     */
+    private String internalUrl = "http://127.0.0.1:3100";
+
+    /**
+     * 已发布到公网的站点能否**只读**访问自己的应用数据,默认开。
+     *
+     * <p>开着时公网页请求同源的 {@code /app-data/**},平台按请求 Host 认出是哪个应用,
+     * 用该应用的只读角色代打 PostgREST。能看不能改:HTTP 方法只放 GET,
+     * 角色只有 select 权限,两道都卡住。
+     *
+     * <p><b>这意味着已发布应用的数据对任何拿到公网链接的人可见</b>。
+     * 不希望如此就关掉(页面会退回「没有拿到宿主上下文」),或者干脆别发布到公网,
+     * 改用发布弹层里的内部协作链接 —— 那条路要平台登录,读写都正常。
+     */
+    private boolean publicReadEnabled = true;
+
+    /**
+     * 公开只读令牌有效期秒数,默认 120。
+     *
+     * <p>它只在平台进程内存活(签出来就立刻用于一次代理请求),不经过浏览器,
+     * 所以可以取得很短;短到即使在日志里漏出来也基本没有利用窗口。
+     */
+    private long publicReadTokenTtlSeconds = 120L;
+
     public boolean isEnabled()
     {
         return enabled;
@@ -121,5 +151,35 @@ public class AppDataProperties
     public void setPublicUrl(String publicUrl)
     {
         this.publicUrl = publicUrl;
+    }
+
+    public String getInternalUrl()
+    {
+        return internalUrl;
+    }
+
+    public void setInternalUrl(String internalUrl)
+    {
+        this.internalUrl = internalUrl;
+    }
+
+    public boolean isPublicReadEnabled()
+    {
+        return publicReadEnabled;
+    }
+
+    public void setPublicReadEnabled(boolean publicReadEnabled)
+    {
+        this.publicReadEnabled = publicReadEnabled;
+    }
+
+    public long getPublicReadTokenTtlSeconds()
+    {
+        return publicReadTokenTtlSeconds;
+    }
+
+    public void setPublicReadTokenTtlSeconds(long publicReadTokenTtlSeconds)
+    {
+        this.publicReadTokenTtlSeconds = publicReadTokenTtlSeconds;
     }
 }

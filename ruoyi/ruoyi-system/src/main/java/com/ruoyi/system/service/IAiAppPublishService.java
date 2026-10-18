@@ -69,6 +69,14 @@ public interface IAiAppPublishService
      */
     PublishedFile resolvePublishedFile(String host, String relativePath);
 
+    /**
+     * 按请求 Host 解析「这是哪个应用的站点」,未命中或已下线返回 null。
+     *
+     * <p>公开只读数据代理用它:公网页请求同源的 {@code /app-data/**},
+     * 归属不能由页面自称,只能由域名反查(见 AppPublicDataProxy)。
+     */
+    Long resolvePublishedAppId(String host);
+
     /** 可发送的静态文件 */
     record PublishedFile(Path path, String contentType, long sizeBytes, boolean immutable)
     {

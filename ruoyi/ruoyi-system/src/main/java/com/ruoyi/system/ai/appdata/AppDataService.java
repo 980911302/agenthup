@@ -60,6 +60,16 @@ public class AppDataService
     /** 应用角色后缀 */
     static final String ROLE_SUFFIX = "_owner";
 
+    /**
+     * 公开只读角色后缀。
+     *
+     * <p>给「已发布到公网的站点」用:只 grant select,拿不到 insert/update/delete。
+     * 令牌**不下发到页面** —— 公网页请求同源的 {@code /app-data/**},平台在服务端
+     * 用这个角色的短时令牌代打 PostgREST(见 AppPublicDataProxy),
+     * 所以 PostgREST 不必公网暴露,页面也拿不到任何可写的凭证。
+     */
+    static final String READER_SUFFIX = "_reader";
+
     /** PostgREST 的连接角色,供给时把应用角色授予它(deploy/supabase/docker-compose.yml) */
     static final String AUTHENTICATOR_ROLE = "authenticator";
 
@@ -152,8 +162,46 @@ public class AppDataService
         statements.add("alter default privileges in schema " + schema + " grant all on tables to " + role);
         statements.add("alter default privileges in schema " + schema + " grant all on sequences to " + role);
         statements.add("grant " + role + " to " + quote(AUTHENTICATOR_ROLE));
+        statements.addAll(publicReaderGrants(appId));
         statements.addAll(reloadNotifications());
         return statements;
+    }
+
+    /**
+     * 公开只读角色的建角色 + 授权语句(不含 advisory lock 与 reload,便于被供给语句内联)。
+     *
+     * <p>只 {@code grant select}:公网站点能看,不能改。序列不授权 —— 只读用不上,
+     * 给了反而让「只读」这件事在权限表上不再一眼可证。
+     */
+    private List<String> publicReaderGrants(long appId)
+    {
+        String schema = quote(schemaName(appId));
+        String rawReader = readerRoleName(appId);
+        String reader = quote(rawReader);
+        List<String> statements = new ArrayList<>();
+        statements.add("do $$ begin if not exists (select from pg_roles where rolname = '" + rawReader
+                + "') then execute 'create role " + rawReader + " nologin'; end if; end; $$");
+        statements.add("grant usage on schema " + schema + " to " + reader);
+        statements.add("grant select on all tables in schema " + schema + " to " + reader);
+        statements.add("alter default privileges in schema " + schema + " grant select on tables to " + reader);
+        statements.add("grant " + reader + " to " + quote(AUTHENTICATOR_ROLE));
+        return statements;
+    }
+
+    /**
+     * 给**存量**应用补建公开只读角色。
+     *
+     * <p>幂等。2026-10-19 之前供给的应用没有 reader 角色,发布时补一刀,
+     * 不必让用户重建应用。
+     */
+    public void ensurePublicReader(long appId)
+    {
+        requireEnabled();
+        requireAppId(appId);
+        List<String> statements = withLock(appId);
+        statements.addAll(publicReaderGrants(appId));
+        statements.addAll(reloadNotifications());
+        executeStatements(statements);
     }
 
     /** 回收语句(包级可见,便于测试断言)。 */
@@ -162,11 +210,15 @@ public class AppDataService
         requireAppId(appId);
         String rawRole = roleName(appId);
         List<String> statements = withLock(appId);
+        String rawReader = readerRoleName(appId);
         statements.add("drop schema if exists " + quote(schemaName(appId)) + " cascade");
         // 先撤销成员关系再删角色,否则仍被 authenticator 引用会删除失败
         statements.add("do $$ begin if exists (select from pg_roles where rolname = '" + rawRole
                 + "') then execute 'revoke " + rawRole + " from " + AUTHENTICATOR_ROLE
                 + "'; execute 'drop role " + rawRole + "'; end if; end; $$");
+        statements.add("do $$ begin if exists (select from pg_roles where rolname = '" + rawReader
+                + "') then execute 'revoke " + rawReader + " from " + AUTHENTICATOR_ROLE
+                + "'; execute 'drop role " + rawReader + "'; end if; end; $$");
         statements.addAll(reloadNotifications());
         return statements;
     }
@@ -419,6 +471,36 @@ public class AppDataService
         return new AppDataToken(token, expiresAt.getTime() / 1000L);
     }
 
+    /**
+     * 签发**公开只读**令牌(HS256,role={@code app_{appId}_reader})。
+     *
+     * <p>只给 {@link AppPublicDataProxy} 在服务端代打 PostgREST 用,<b>绝不下发到页面</b>。
+     * 因此有效期取极短的 {@code publicReadTokenTtlSeconds}(默认 120 秒) ——
+     * 每次代理请求现签一枚,即使日志里漏出来也很快失效。
+     *
+     * <p>{@code sub} 固定为 {@code public}:公网访问没有平台身份,写成某个 userId
+     * 会让审计日志里出现「这个人干的」这种假事实。
+     */
+    public AppDataToken mintPublicReadToken(long appId)
+    {
+        requireEnabled();
+        requireAppId(appId);
+        Date issuedAt = new Date();
+        Date expiresAt = new Date(issuedAt.getTime() + properties.getPublicReadTokenTtlSeconds() * 1000L);
+        Map<String, Object> claims = new LinkedHashMap<>();
+        claims.put("role", readerRoleName(appId));
+        claims.put("app", String.valueOf(appId));
+        claims.put("sub", "public");
+        claims.put("mode", "public");
+        String token = Jwts.builder()
+                .setClaims(claims)
+                .setIssuedAt(issuedAt)
+                .setExpiration(expiresAt)
+                .signWith(SignatureAlgorithm.HS256, jwtSecretBytes())
+                .compact();
+        return new AppDataToken(token, expiresAt.getTime() / 1000L);
+    }
+
     // ==================== 内部 ====================
 
     /** 应用的 schema 名(应用侧请求头 Content-Profile/Accept-Profile 的值;pre_config 按此正则暴露) */
@@ -430,6 +512,12 @@ public class AppDataService
     static String roleName(long appId)
     {
         return schemaName(appId) + ROLE_SUFFIX;
+    }
+
+    /** 应用的公开只读角色名 */
+    static String readerRoleName(long appId)
+    {
+        return schemaName(appId) + READER_SUFFIX;
     }
 
     private static List<String> reloadNotifications()

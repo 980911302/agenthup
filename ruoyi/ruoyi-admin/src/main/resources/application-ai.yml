@@ -130,6 +130,18 @@ ruoyi:
       # 应用侧访问数据面的公开地址(浏览器用它拼表请求,如 /app-data/notes)。
       # 生产走 nginx 同源反代到 PostgREST;前端联调可配成 http://127.0.0.1:3100
       public-url: ${AI_APP_DATA_PUBLIC_URL:/app-data}
+      # PostgREST 的内部地址,平台服务端代打数据面时用(不下发给浏览器)。
+      # 容器里填服务名,宿主机填 127.0.0.1:3100。
+      internal-url: ${AI_APP_DATA_INTERNAL_URL:http://127.0.0.1:3100}
+      # 已发布到公网的站点能否只读访问自己的应用数据(默认开)。
+      # 开着时公网页请求同源的 /app-data/**,平台按 Host 认出应用、用只读角色代打 PostgREST:
+      # 能看不能改(HTTP 只放 GET + 角色只有 select,两道都卡)。令牌不下发到页面,
+      # PostgREST 也不必公网暴露。代价是:拿到公网链接的任何人都能看到这个应用的数据。
+      # 不希望如此就设 false —— 公网页会退回「没有拿到宿主上下文」,
+      # 要给人用就发内部协作链接(要平台登录,读写都正常)。
+      public-read-enabled: ${AI_APP_DATA_PUBLIC_READ_ENABLED:true}
+      # 公开只读令牌有效期秒数。它只在平台进程内活一次请求,不经过浏览器,所以取得很短。
+      public-read-token-ttl-seconds: 120
 
     # ------------------------------------------------------------
     # 「应用」线(绑定 com.ruoyi.system.ai.app.AiAppProperties)

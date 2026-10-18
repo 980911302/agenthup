@@ -38,6 +38,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.system.ai.app.AiAppPublishProperties;
 import com.ruoyi.system.ai.app.AppBuildDirResolver;
+import com.ruoyi.system.ai.appdata.AppDataService;
 import com.ruoyi.system.ai.app.AppPublishDomains;
 import com.ruoyi.system.ai.app.StaticContentTypes;
 import com.ruoyi.system.domain.AiApp;
@@ -98,13 +99,17 @@ public class AiAppPublishServiceImpl implements IAiAppPublishService
 
     private final AppBuildDirResolver appBuildDirResolver;
 
+    private final AppDataService appDataService;
+
     public AiAppPublishServiceImpl(AiAppMapper aiAppMapper, AiAppPublishMapper aiAppPublishMapper,
-            AiAppPublishProperties properties, AppBuildDirResolver appBuildDirResolver)
+            AiAppPublishProperties properties, AppBuildDirResolver appBuildDirResolver,
+            AppDataService appDataService)
     {
         this.aiAppMapper = aiAppMapper;
         this.aiAppPublishMapper = aiAppPublishMapper;
         this.properties = properties;
         this.appBuildDirResolver = appBuildDirResolver;
+        this.appDataService = appDataService;
         for (int i = 0; i < LOCK_STRIPES; i++)
         {
             locks[i] = new Object();
@@ -124,6 +129,17 @@ public class AiAppPublishServiceImpl implements IAiAppPublishService
             AiAppPublish existing = aiAppPublishMapper.selectByAppId(appId);
             String oldDomain = existing == null ? null : existing.getDomain();
             requireDomainAvailable(domain, appId, existing, userId);
+
+            // 公开只读角色:2026-10-19 之前供给的应用没有它,发布时补一刀。
+            // 失败不挡发布 —— 站点本身能发出去,只是公网读不到数据(页面照旧报没有上下文)。
+            try
+            {
+                appDataService.ensurePublicReader(appId);
+            }
+            catch (RuntimeException e)
+            {
+                log.warn("补建公开只读角色失败,公网站点将读不到数据: appId={} cause={}", appId, e.getMessage());
+            }
 
             Path buildDir = appBuildDirResolver.resolveBuildDir(app);
             CopyStat stat;
@@ -323,6 +339,26 @@ public class AiAppPublishServiceImpl implements IAiAppPublishService
     /**
      * 请求 Host → 已发布域名;不是本平台后缀、或格式不像域名的一律返回 null(按 404 处理)。
      */
+    @Override
+    public Long resolvePublishedAppId(String host)
+    {
+        if (!properties.isEnabled())
+        {
+            return null;
+        }
+        String domain = normalizeHost(host);
+        if (domain == null)
+        {
+            return null;
+        }
+        AiAppPublish record = aiAppPublishMapper.selectByDomain(domain);
+        if (record == null || !STATUS_SUCCEEDED.equals(record.getStatus()))
+        {
+            return null;
+        }
+        return record.getAppId();
+    }
+
     private String normalizeHost(String host)
     {
         if (host == null || host.isBlank())

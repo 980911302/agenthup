@@ -30,6 +30,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.system.ai.app.AiAppPublishProperties;
 import com.ruoyi.system.ai.app.AppBuildDirResolver;
+import com.ruoyi.system.ai.appdata.AppDataService;
 import com.ruoyi.system.domain.AiApp;
 import com.ruoyi.system.domain.AiAppPublish;
 import com.ruoyi.system.mapper.AiAppMapper;
@@ -71,7 +72,10 @@ class AiAppPublishServiceImplTest
         properties.setVerifyEnabled(false);
         properties.setMaxPerUser(5);
         buildDirResolver = mock(AppBuildDirResolver.class);
-        service = new AiAppPublishServiceImpl(appMapper, publishMapper, properties, buildDirResolver);
+        // 发布时会给存量应用补建公开只读角色;这里不连 PG,给个 mock 即可
+        // (补建失败本就不挡发布,所以 mock 的默认空实现不影响任何断言)
+        service = new AiAppPublishServiceImpl(appMapper, publishMapper, properties, buildDirResolver,
+                mock(AppDataService.class));
         when(appMapper.selectAiAppById(APP_ID)).thenReturn(ownedApp());
     }
 

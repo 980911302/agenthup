@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.ruoyi.common.annotation.Log;
@@ -22,6 +23,7 @@ import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.system.ai.app.AppBuildService;
 import com.ruoyi.system.ai.appdata.AppDataService;
+import com.ruoyi.system.ai.appdata.AppPublicDataProxy;
 import com.ruoyi.system.ai.app.AppPageBridge;
 import com.ruoyi.system.ai.app.AiAppPreviewService;
 import com.ruoyi.system.ai.app.AiAppPublishProperties;
@@ -59,6 +61,9 @@ public class AiAppController extends BaseController
 
     @Autowired
     private AppDataService appDataService;
+
+    @Autowired
+    private AppPublicDataProxy appPublicDataProxy;
 
     @Autowired
     private AiAppPreviewService aiAppPreviewService;
@@ -113,10 +118,9 @@ public class AiAppController extends BaseController
         result.put("publishEnabled", aiAppPublishProperties.isEnabled());
         result.put("publishSuffix", aiAppPublishProperties.getDomainSuffix());
         result.put("maxPerUser", aiAppPublishProperties.getMaxPerUser());
-        // 发布页是纯静态站点,没有宿主 postMessage 注入、拿不到应用令牌,读数据层的应用
-        // 发到公网后必然读不到数据(见 CLAUDE.md 决策 16)。这里把「它到底用没用数据层」
-        // 告诉前端,让发布弹层先说清楚,而不是等用户发完了在公网页面上看到一段
-        // 给开发者写的报错(data.ts 里那句「请通过平台打开应用」)。
+        // 用了数据层的应用,发到公网后是**只读**的(由 AppPublicDataProxy 代打查询),
+        // 且数据对任何拿到链接的人可见。两件事都得在发布前说,不能等人发完了
+        // 才发现登记按钮点不动、或者数据被不相干的人看了去。
         result.put("usesAppData", hasAppDataTables(appId));
         return result;
     }
@@ -166,8 +170,8 @@ public class AiAppController extends BaseController
      * 这个应用有没有建过数据表。
      *
      * <p>判据用「有没有表」而不是扫源码:模版自带 src/data.ts,文件存在并不代表用了。
-     * app-data 整套没部署时 listTables 会抛异常 —— 那种环境根本谈不上「发布后数据不可用」,
-     * 吞掉返回 false,不要为此弹一个没意义的警告。
+     * app-data 整套没部署时 listTables 会抛异常 —— 那种环境压根没有数据可谈,
+     * 吞掉返回 false,不要为此弹一个没意义的提示。
      */
     private boolean hasAppDataTables(Long appId)
     {
@@ -201,10 +205,23 @@ public class AiAppController extends BaseController
             @PathVariable(value = "path", required = false) String path)
             throws IOException
     {
+        // {*path} 捕获的是带前导斜杠的整段,统一成站点内相对路径
+        String relative = path == null ? "" : (path.startsWith("/") ? path.substring(1) : path);
+
+        // 发布站点里的数据请求:公网页请求同源的 /app-data/**,由平台在服务端
+        // 用只读令牌代打 PostgREST(见 AppPublicDataProxy)。必须排在静态文件之前 ——
+        // 否则无扩展名的 /app-data/notes 会被当成前端深链回落到 index.html,
+        // 应用拿到一坨 HTML 当 JSON 解析。
+        if (AppPublicDataProxy.isDataPath(relative))
+        {
+            servePublicData(request, response, relative);
+            return;
+        }
+
         IAiAppPublishService.PublishedFile file;
         try
         {
-            file = aiAppPublishService.resolvePublishedFile(request.getServerName(), path);
+            file = aiAppPublishService.resolvePublishedFile(request.getServerName(), relative);
         }
         catch (ServiceException e)
         {
@@ -222,7 +239,21 @@ public class AiAppController extends BaseController
         response.reset();
         response.setContentType(file.contentType());
         boolean inject = AppPageBridge.isHtml(file.contentType());
-        byte[] body = inject ? AppPageBridge.injectHtml(Files.readAllBytes(file.path())) : null;
+        // 公网页没有宿主可以 postMessage,data.ts 会在发出第一个请求之前就 reject。
+        // 开着公开只读时给它一份上下文(里面没有真令牌,见 publicContextJson),
+        // 它的请求就会落到同源 /app-data/**,由上面的 servePublicData 接住。
+        String contextJson = null;
+        if (inject && appPublicDataProxy.enabled())
+        {
+            Long siteAppId = aiAppPublishService.resolvePublishedAppId(request.getServerName());
+            if (siteAppId != null)
+            {
+                contextJson = appPublicDataProxy.publicContextJson(siteAppId);
+            }
+        }
+        byte[] body = inject
+                ? AppPageBridge.injectHtml(Files.readAllBytes(file.path()), contextJson)
+                : null;
         response.setContentLengthLong(inject ? body.length : file.sizeBytes());
         response.setHeader("Cache-Control", file.immutable()
                 ? "public, max-age=31536000, immutable"
@@ -237,6 +268,67 @@ public class AiAppController extends BaseController
         {
             Files.copy(file.path(), response.getOutputStream());
         }
+    }
+
+    /**
+     * 已发布站点上的写请求:明确拒绝,而不是靠「{@link #site} 只映射了 GET」隐式 405。
+     *
+     * <p>没有这个映射时,写请求会撞到 RuoYi 的全局异常处理器,拿到一个
+     * {@code {"msg":"Request method 'POST' is not supported","code":500}} 且 HTTP 200 ——
+     * 应用侧会把它当数据解析,错得莫名其妙。这里给一句人话和一个正确的状态码。
+     */
+    @RequestMapping(value = "/site/" + AppPublicDataProxy.PATH_PREFIX + "**",
+            method = { RequestMethod.POST, RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE })
+    public void publicDataWriteRejected(HttpServletResponse response) throws IOException
+    {
+        response.reset();
+        response.setHeader("Cache-Control", "no-store");
+        writeJson(response, HttpServletResponse.SC_METHOD_NOT_ALLOWED,
+                "公网版是只读的:要写数据请在平台里打开这个应用");
+    }
+
+    /**
+     * 已发布站点的公开**只读**数据。
+     *
+     * <p>归属由请求 Host 反查,不由页面自称;只接 GET(写方法在 {@link #site} 上就没有映射),
+     * 令牌在服务端现签现用、不下发到页面。详见 {@link AppPublicDataProxy}。
+     */
+    private void servePublicData(HttpServletRequest request, HttpServletResponse response, String relative)
+            throws IOException
+    {
+        response.reset();
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("Referrer-Policy", "no-referrer");
+        if (!appPublicDataProxy.enabled())
+        {
+            writeJson(response, HttpServletResponse.SC_FORBIDDEN, "这个站点没有开放公开数据访问");
+            return;
+        }
+        Long appId = aiAppPublishService.resolvePublishedAppId(request.getServerName());
+        if (appId == null)
+        {
+            writeJson(response, HttpServletResponse.SC_NOT_FOUND, "这个地址没有对应的应用站点");
+            return;
+        }
+        AppPublicDataProxy.ProxyResponse proxied =
+                appPublicDataProxy.get(appId, relative, request.getQueryString());
+        response.setStatus(proxied.status());
+        response.setContentType(proxied.contentType());
+        response.setContentLength(proxied.body().length);
+        if (proxied.contentRange() != null)
+        {
+            // PostgREST 的分页总数靠它,应用侧要读
+            response.setHeader("Content-Range", proxied.contentRange());
+        }
+        response.getOutputStream().write(proxied.body());
+    }
+
+    private void writeJson(HttpServletResponse response, int status, String message) throws IOException
+    {
+        response.setStatus(status);
+        response.setContentType("application/json; charset=utf-8");
+        response.getWriter().write("{\"message\":\"" + message + "\"}");
     }
 
     /**
