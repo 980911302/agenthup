@@ -35,10 +35,15 @@ public class ToolBudgetRegistry
     @Value("${ai.chat.tool.max-total-chars:200000}")
     private long maxTotalChars;
 
-    @Value("${ai.chat.tool.soft-token-ratio:0.75}")
+    /**
+     * 与压缩触发线是一对:压缩走绝对预留式,大窗口的触发线在 ~98%,这两个比例必须高于它,
+     * 否则工具预算先喊停、压缩一次都轮不到。兜底值跟着一起改 —— 配置缺失时若退回 0.75,
+     * 会静默回到「压缩永不触发」。见 ContextBudget 类注释。
+     */
+    @Value("${ai.chat.tool.soft-token-ratio:0.99}")
     private double softTokenRatio;
 
-    @Value("${ai.chat.tool.hard-token-ratio:0.90}")
+    @Value("${ai.chat.tool.hard-token-ratio:0.995}")
     private double hardTokenRatio;
 
     /** END=软上限返回提示;ERROR=软上限也抛异常。 */
