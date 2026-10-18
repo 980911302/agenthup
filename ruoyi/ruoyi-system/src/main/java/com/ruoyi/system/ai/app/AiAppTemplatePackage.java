@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
 
 import org.springframework.util.DigestUtils;
@@ -61,6 +62,14 @@ public final class AiAppTemplatePackage
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
+    /**
+     * 文件名编码问题的统一文案 —— JDK 有三条路会走到这里(REPLACE 落 \uFFFD、
+     * REPORT 抛 IllegalArgumentException、读 LOC header 抛 ZipException),
+     * 抽成常量免得改文案时漏掉其中一条。
+     */
+    private static final String ENTRY_NAME_ENCODING_ERROR =
+            "模版包文件名编码非法,请用 app-templates/pack.sh 重新打包(UTF-8)";
+
     /** 解析结果:规范化清单 + 落库用 JSON + 包指纹 */
     public record ParsedPackage(AiAppTemplateManifest manifest, String manifestJson, String md5, long sizeBytes)
     {
@@ -68,6 +77,23 @@ public final class AiAppTemplatePackage
 
     private AiAppTemplatePackage()
     {
+    }
+
+    /**
+     * 这个 {@link ZipException} 是不是「条目名不是合法 UTF-8」。
+     *
+     * <p><b>只能按消息文本认</b>:JDK 没为它单设异常类型,而真正损坏的 zip 抛的也是
+     * ZipException,看类型区分不出来。措辞随 JDK 变时这里会退回「非法 zip」那条文案,
+     * 也就是退化成改造前的行为,不会误判成别的东西。{@code AiAppTemplatePackageTest} 守着这条线。
+     */
+    private static boolean isBadEntryName(IOException e)
+    {
+        if (!(e instanceof ZipException))
+        {
+            return false;
+        }
+        String message = e.getMessage();
+        return message != null && message.contains("bad entry name");
     }
 
     public static ParsedPackage parse(byte[] content)
@@ -101,7 +127,7 @@ public final class AiAppTemplatePackage
                 // UTF-8 解码失败时 Java 用替换字符兜底而不是报错,这里显式拦掉(常见于 Windows 工具打的中文名包)
                 if (name.indexOf('\uFFFD') >= 0)
                 {
-                    throw new ServiceException("模版包文件名编码非法,请用 app-templates/pack.sh 重新打包(UTF-8)");
+                    throw new ServiceException(ENTRY_NAME_ENCODING_ERROR);
                 }
                 boolean directory = name.endsWith("/");
                 String normalized = directory ? name.substring(0, name.length() - 1) : name;
@@ -157,11 +183,18 @@ public final class AiAppTemplatePackage
         }
         catch (IllegalArgumentException e)
         {
-            // JDK 对非法文件名的两种行为都要接住:REPORT 抛 IllegalArgumentException,REPLACE 落 \uFFFD(循环里已拦)
-            throw new ServiceException("模版包文件名编码非法,请用 app-templates/pack.sh 重新打包(UTF-8)");
+            // 第二条路:解码器设 REPORT 时抛 IllegalArgumentException(第一条是 REPLACE 落 \uFFFD,循环里已拦)
+            throw new ServiceException(ENTRY_NAME_ENCODING_ERROR);
         }
         catch (IOException e)
         {
+            // 第三条路:条目名字节不是合法 UTF-8 时,ZipInputStream 读 LOC header 当场抛 ZipException。
+            // 它是 IOException 子类,不单独接住就会被报成「非法 zip」—— 用户以为文件损坏,
+            // 实际是打包工具(多见于 Windows)用了 GBK 文件名,照提示重新打包就行。
+            if (isBadEntryName(e))
+            {
+                throw new ServiceException(ENTRY_NAME_ENCODING_ERROR);
+            }
             throw new ServiceException("模版包解析失败(需为合法 zip): " + e.getMessage());
         }
 
