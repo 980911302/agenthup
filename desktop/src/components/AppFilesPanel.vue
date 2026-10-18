@@ -110,6 +110,9 @@ async function loadTree() {
     const data = res?.data || {}
     entries.value = Array.isArray(data.entries) ? data.entries : []
     truncated.value = !!data.truncated
+    // 默认全折叠:源码树动辄几十个文件,全展开一屏滚不完,要找的东西反而被淹掉。
+    // 搜索那条路不受影响 —— searchedEntries 直接按 entries 过滤,不看 collapsed。
+    collapsed.value = new Set(entries.value.filter(item => item.dir).map(item => item.path))
   } catch (error) {
     entries.value = []
     errorText.value = error?.msg || error?.message || '源码读取失败'
@@ -233,13 +236,18 @@ function sizeText(bytes) {
 <template>
   <div class="app-files" :class="{ 'is-viewing': showContent }">
     <header class="app-files__head">
-      <button v-if="showContent" type="button" class="app-files__ghost" title="返回文件列表" @click="backToTree">
+      <!--
+        「返回」只在窄面板有意义 —— 宽面板下左树和右内容并排,树一直在,点返回什么都不会变
+        (看着就像按钮坏了)。两个都渲染、由容器查询决定显示哪个,而不是用 showContent
+        在模板里二选一:宽窄是布局问题,不是状态问题。
+      -->
+      <button type="button" class="app-files__ghost app-files__back" title="返回文件列表" @click="backToTree">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M15 5l-7 7 7 7"/>
         </svg>
         <span>文件</span>
       </button>
-      <span v-else class="app-files__title">文件</span>
+      <span class="app-files__title">文件</span>
       <span v-if="showContent && file" class="app-files__path" :title="currentPath">{{ currentPath }}</span>
       <button type="button" class="app-files__ghost app-files__ghost--right" :disabled="loading" title="重新读取" @click="loadTree">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" :class="{ 'is-spinning': loading }">
@@ -535,6 +543,12 @@ function sizeText(bytes) {
   p { margin: 0; }
 }
 
+/*
+ * 宽面板:树常驻,没有「返回」可言 —— 标题用纯文字,左端才能和预览面板顶栏
+ * (padding-left 16px 的纯文字标题)落在同一条竖线上;pill 按钮自带内边距会把文字推右。
+ */
+.app-files__back { display: none; }
+
 /* 窄面板:树和内容互相切换,一次只占满一栏 */
 @container (max-width: 520px) {
   .app-files__tree { width: 150px; }
@@ -542,6 +556,11 @@ function sizeText(bytes) {
   .app-files.is-viewing .app-files__tree { display: none; }
 
   .app-files:not(.is-viewing) .app-files__view { display: none; }
+
+  /* 这时树被藏了,「返回」才真的能把它换回来 */
+  .app-files.is-viewing .app-files__back { display: inline-flex; }
+
+  .app-files.is-viewing .app-files__title { display: none; }
 }
 
 @container (max-width: 400px) {
@@ -563,7 +582,13 @@ function sizeText(bytes) {
   align-items: center;
   gap: 6px;
   margin: -6px -8px 6px;
-  padding: 8px 10px;
+  /*
+   * 左 16px 不是随手取的:负 margin 把这一条拉到树容器的左边缘(抵消 tree 的 8px),
+   * 所以这里的 padding-left 就是它相对面板左边界的位置,要和头部「文件」(head 的
+   * padding-left: 16px)、列表项(tree 8px + item 8px)落在同一条竖线上。
+   * 原先写 10px,放大镜就比上面的标题矮了 6px。
+   */
+  padding: 8px 12px 8px 16px;
   background: var(--bg-elevated, #ffffff);
   border-bottom: 1px solid var(--divider, #e2e8f0);
   color: var(--text-tertiary, #94a3b8);

@@ -850,9 +850,17 @@ defineExpose({ reload })
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--accent-border, #e5eaf3);
-  flex: none;
+  /*
+   * 高度写死 58px,与聊天区头部(.chat__conversation-header 的 height: 58px)一致。
+   *
+   * 这两块是并排的兄弟容器、顶边同一起点,所以只要高度一样,两条底边就连成一条直线。
+   * 原先这里用 padding + flex: none 让内容撑高,算出来 53px 左右 —— 比左边矮 5px,
+   * 表现就是「中间那条横线左右错位」。改高度前先看一眼聊天区那个值。
+   */
+  height: 58px;
+  flex: 0 0 58px;
 }
 
 .app-preview__title {

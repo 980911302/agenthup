@@ -1120,6 +1120,11 @@ onBeforeUnmount(() => {
     color: var(--text);
   }
 
+  /*
+   * 激活态:淡蓝底 + 主色。应用入口(.chat__app-fab)不另设一套 —— 曾经给它配过
+   * 墨色,结果 --text 在白底上就是正常文字色、--bg-raised 又几乎等于白,
+   * 「激活」根本看不出来;而两个入口本就互斥,靠哪个亮着就能分辨,不需要再用颜色区分。
+   */
   &.is-active {
     background: var(--accent-weak);
     color: var(--accent);
@@ -1133,25 +1138,6 @@ onBeforeUnmount(() => {
   writing-mode: vertical-rl;
   text-orientation: mixed;
   line-height: 1;
-}
-
-/*
- * 应用入口:激活态走墨色,与工作区的蓝区分开 —— 两个入口同时存在时,
- * 光看底色就知道现在开的是哪一个。未激活与工作区一致(无底色),不抢注意力。
- */
-.chat__app-fab {
-  background: transparent;
-  color: var(--text-tertiary);
-
-  &:hover {
-    background: var(--bg-hover);
-    color: var(--text);
-  }
-
-  &.is-active {
-    background: var(--bg-raised);
-    color: var(--text);
-  }
 }
 
 /* 右侧栏:占位挤压聊天区(不是浮层),左边缘可拖拽 */
