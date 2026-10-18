@@ -205,10 +205,16 @@ const currentAgent = computed(() => chat.agent)
 // 浏览器助手只给扩展端使用：它承载的是不可信网页内容，不应成为桌面端的默认选择。
 // 管理员可继续在桌面端手动选择它，但新会话优先从其他可用智能体中挑选。
 const BROWSER_AGENT_CODE = 'browser'
+// 桌面端默认智能体:提示词与工具集都照开源 pi 对齐的那个角色。
+// 显式按 agentCode 指定,不靠列表顺序 —— 顺序由后端排序决定,
+// 哪天有人调了 sort 默认就悄悄换人,而这种问题极难归因。
+const DEFAULT_AGENT_CODE = 'pi'
 
 function defaultDesktopAgentId() {
   if (!chat.agents.length) return null
-  const preferred = chat.agents.find(agent => agent.agentCode !== BROWSER_AGENT_CODE)
+  // 找不到默认角色(被停用 / 未设为公共)时退回原行为,不能让桌面端没有默认智能体
+  const preferred = chat.agents.find(agent => agent.agentCode === DEFAULT_AGENT_CODE)
+    || chat.agents.find(agent => agent.agentCode !== BROWSER_AGENT_CODE)
   return (preferred || chat.agents[0]).agentId
 }
 
