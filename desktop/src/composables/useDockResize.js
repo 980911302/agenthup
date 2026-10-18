@@ -4,7 +4,14 @@ import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 const DEFAULT_WIDTH = 480
 const MIN_WIDTH = 320
 const MAX_WIDTH = 1600
-const MIN_CHAT_WIDTH = 560
+/**
+ * 聊天区最少留多宽。
+ *
+ * <p>原来是 560:在 1440 的屏上侧栏占 260,预览最多只能拉到 ~620 —— 应用到「看页面」
+ * 的宽度不够,和 Lovable 那种「预览可以吃掉大半个窗口」差得远。降到 360 后预览能到
+ * ~840,再把上限比例抬到 0.9(原 0.75),几乎占满也不会把聊天区挤没。
+ */
+const MIN_CHAT_WIDTH = 360
 const STORAGE_KEY = 'desktop.rightDock.width'
 
 /**
@@ -27,7 +34,7 @@ export function useDockResize(chatMainRef) {
       // left = 左侧会话列表占宽;侧栏再宽也不能把聊天区压到 MIN_CHAT_WIDTH 以下
       reserve += Math.max(0, el.getBoundingClientRect().left)
     }
-    const cap = Math.min(MAX_WIDTH, viewportWidth - reserve, viewportWidth * 0.75)
+    const cap = Math.min(MAX_WIDTH, viewportWidth - reserve, viewportWidth * 0.9)
     return Math.max(MIN_WIDTH, Math.round(cap))
   }
 

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { openApp, getAppPublish, publishApp, unpublishApp } from '../api/app'
 import { toast, confirmDanger } from '@agenthub-cloud/ui'
 import AppAssistantPanel from './AppAssistantPanel.vue'
-import AppDataPanel from './AppDataPanel.vue'
+import AppMorePanel from './AppMorePanel.vue'
 import { bindAppPageCaller, unbindAppPageCaller } from '../lib/appPageBridge'
 
 /**
@@ -36,11 +36,12 @@ const emit = defineEmits(['close', 'opened'])
 
 const frameRef = ref(null)
 /**
- * 面板内的两页:预览(应用页面)/ 数据(这个应用的数据表)。
+ * 面板内两个模式:**预览**(应用页面,独占一屏)/ **更多**(左菜单 + 右内容)。
  *
- * <p>数据页只对归属人显示 —— 应用使用者看的是页面,不应该看到原始表。
+ * <p>「更多」里是概览 / 数据 / 分析(见 AppMorePanel)—— 对齐 Lovable 的 Cloud 面。
+ * 只对归属人出现:应用使用者看的是页面,不需要看表与统计。
  */
-const tab = ref('preview')
+const mode = ref('preview')
 const frameSrc = ref('')
 const frameKey = ref(0)
 const loading = ref(false)
@@ -94,7 +95,7 @@ async function loadPublishState() {
 async function loadPreview() {
   const appId = effectiveAppId.value
   if (!props.visible || !appId) return
-  tab.value = 'preview'
+  mode.value = 'preview'
   loading.value = true
   errorText.value = ''
   frameSrc.value = ''
@@ -403,55 +404,68 @@ defineExpose({ reload })
         <strong :title="appName">{{ appName }}</strong>
 
         <!-- 归属人:两页切换;非归属人(分享链接打开的人)只有预览,保留原来的徽标 -->
-        <div v-if="openResult && isOwner" class="app-preview__tabs" role="tablist" aria-label="预览与数据">
+        <!-- 模式切换:选中的那个带文字,未选中的只留图标(对齐 Lovable 顶栏,省宽度) -->
+        <div v-if="openResult && isOwner" class="app-preview__tabs" role="tablist" aria-label="预览与更多">
           <button
             type="button"
             role="tab"
             class="app-preview__tab"
-            :class="{ 'is-on': tab === 'preview' }"
-            :aria-selected="tab === 'preview'"
-            @click="tab = 'preview'"
-          >预览</button>
+            :class="{ 'is-on': mode === 'preview' }"
+            :aria-selected="mode === 'preview'"
+            :title="mode === 'preview' ? undefined : '预览应用'"
+            @click="mode = 'preview'"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"/>
+            </svg>
+            <span v-if="mode === 'preview'">预览</span>
+          </button>
           <button
             type="button"
             role="tab"
             class="app-preview__tab"
-            :class="{ 'is-on': tab === 'data' }"
-            :aria-selected="tab === 'data'"
-            @click="tab = 'data'"
-          >数据</button>
+            :class="{ 'is-on': mode === 'more' }"
+            :aria-selected="mode === 'more'"
+            :title="mode === 'more' ? undefined : '更多:概览 / 数据 / 分析 / 文件'"
+            @click="mode = 'more'"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>
+            </svg>
+            <span v-if="mode === 'more'">更多</span>
+          </button>
         </div>
         <span v-else class="app-preview__badge">预览</span>
       </div>
 
       <div class="app-preview__actions">
-        <button
-          v-if="isOwner"
-          type="button"
-          class="icon-btn"
-          :class="{ 'is-active': !!publishRecord }"
-          title="发布到公网域名"
-          aria-label="发布"
-          @click="openPublish"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="9"/>
-            <path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"/>
-          </svg>
-        </button>
+        <!-- 预览模式:发布 / 新窗口 / 刷新 / 关闭;更多模式只留关闭(那些动作对概览没有意义) -->
+        <template v-if="mode === 'preview'">
+          <button
+            v-if="isOwner"
+            type="button"
+            class="app-publish-btn"
+            :class="{ 'is-published': !!publishRecord }"
+            :title="publishRecord ? '已发布,点开管理' : '发布到公网域名'"
+            @click="openPublish"
+          >
+            <span class="app-publish-btn__dot" aria-hidden="true"></span>
+            <span>{{ publishRecord ? '已发布' : '发布' }}</span>
+          </button>
 
-        <button type="button" class="icon-btn" title="在新窗口打开预览(独立页面,只有应用本身)" aria-label="在新窗口打开" @click="openInWindow">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14 4h6v6M20 4l-9 9"/>
-            <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/>
-          </svg>
-        </button>
+          <button type="button" class="icon-btn" title="在新窗口打开预览(独立页面,只有应用本身)" aria-label="在新窗口打开" @click="openInWindow">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 4h6v6M20 4l-9 9"/>
+              <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/>
+            </svg>
+          </button>
 
-        <button type="button" class="icon-btn" title="重新加载预览" aria-label="刷新" :disabled="loading" @click="reload">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" :class="{ 'is-spinning': loading }">
-            <path d="M20 11a8 8 0 1 0-2.34 6M20 5v6h-6"/>
-          </svg>
-        </button>
+          <button type="button" class="icon-btn" title="重新加载预览" aria-label="刷新" :disabled="loading" @click="reload">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" :class="{ 'is-spinning': loading }">
+              <path d="M20 11a8 8 0 1 0-2.34 6M20 5v6h-6"/>
+            </svg>
+          </button>
+        </template>
 
         <button type="button" class="icon-btn" title="收起预览" aria-label="收起" @click="emit('close')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -462,7 +476,7 @@ defineExpose({ reload })
     </header>
 
     <div class="app-preview__body">
-      <div v-show="tab === 'preview'" class="app-preview__stage">
+      <div v-show="mode === 'preview'" class="app-preview__stage">
       <div v-if="errorText" class="app-preview__error" role="alert">{{ errorText }}</div>
       <iframe
         v-else-if="frameSrc"
@@ -487,8 +501,15 @@ defineExpose({ reload })
       </Transition>
       </div>
 
-      <!-- 数据页:这个应用的数据表与行(只读,仅归属人) -->
-      <AppDataPanel v-if="tab === 'data'" :app-id="effectiveAppId" :active="tab === 'data'" />
+      <!-- 更多:概览 / 数据 / 分析(左菜单 + 右内容,仅归属人) -->
+      <AppMorePanel
+        v-if="mode === 'more'"
+        :app-id="effectiveAppId"
+        :active="mode === 'more'"
+        :app-name="appName"
+        :publish-record="publishRecord"
+        @open-publish="openPublish"
+      />
 
       <!--
         应用内助手:常驻在应用右下角(圆形气泡),展开成浮卡 —— 对齐 baize 的 AppAssistant,
@@ -641,6 +662,8 @@ defineExpose({ reload })
 .app-preview {
   /* 侧栏内的一块面板:定位与宽度由 ChatView 的 .chat__dock 负责(不覆盖聊天区) */
   position: relative;
+  /* 「更多」里的左菜单靠容器查询决定是否收成图标条 —— 跟着拖出来的宽度走,不跟视口 */
+  container-type: inline-size;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -657,6 +680,49 @@ defineExpose({ reload })
 }
 
 /* 预览 / 数据 分段:两页宽度稳定,不跟着文字长度抖 */
+/* 发布主按钮:预览模式下唯一带文字的实心按钮,Lovable 的「发布」同款语义 */
+.app-publish-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px 0 9px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent-gradient, linear-gradient(135deg, #3b82f6 0%, #2563eb 100%));
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28);
+  transition:
+    transform 140ms var(--ease-out, ease-out),
+    box-shadow 160ms var(--ease-out, ease-out),
+    opacity 140ms var(--ease-out, ease-out);
+
+  &:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(37, 99, 235, 0.36); }
+  &:active { transform: scale(0.97); }
+
+  &.is-published {
+    background: var(--ai-card-off, #f7faff);
+    color: var(--accent, #2563eb);
+    box-shadow: inset 0 0 0 1px var(--accent-border, rgba(37, 99, 235, 0.28));
+
+    .app-publish-btn__dot { background: var(--ok, #16a34a); box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.16); }
+  }
+
+  &:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }
+}
+
+.app-publish-btn__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.28);
+}
+
 .app-preview__tabs {
   flex: none;
   display: inline-flex;
@@ -667,16 +733,21 @@ defineExpose({ reload })
   border: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
 
   .app-preview__tab {
-    height: 20px;
-    padding: 0 9px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
     border: none;
     border-radius: 999px;
     background: transparent;
     font-size: 11px;
     font-weight: 500;
-    line-height: 20px;
+    line-height: 1;
     color: var(--ai-text3, #8795a8);
     cursor: pointer;
+
+    svg { width: 13px; height: 13px; }
     transition:
       background-color 140ms var(--ease-out, ease-out),
       color 140ms var(--ease-out, ease-out),
@@ -711,11 +782,15 @@ defineExpose({ reload })
   display: flex;
   align-items: center;
   gap: 8px;
+  /* 独占剩余宽度:应用名很长时靠它省略,而不是把右侧动作挤出去 */
+  flex: 1;
   min-width: 0;
   font-size: 14px;
   color: var(--text-primary, #0f172a);
 
   strong {
+    flex: 0 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -746,6 +821,7 @@ defineExpose({ reload })
 }
 
 .app-preview__actions {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
