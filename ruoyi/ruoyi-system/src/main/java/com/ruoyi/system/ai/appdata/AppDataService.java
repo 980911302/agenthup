@@ -21,6 +21,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.exception.ServiceException;
 
 import io.jsonwebtoken.Jwts;
@@ -76,6 +78,17 @@ public class AppDataService
     private static final int MIN_JWT_SECRET_LENGTH = 32;
 
     private static final int LOGIN_TIMEOUT_SECONDS = 5;
+
+    /** 数据浏览单页上限:面板一次只渲染几十行,再大既没人看也拖慢页面 */
+    public static final int MAX_BROWSE_ROWS = 200;
+
+    /** 行数据按 JSON 取回(to_jsonb 统一时间/jsonb/numeric 的序列化,不用逐类型判) */
+    private static final ObjectMapper ROW_JSON = new ObjectMapper();
+
+    private static final TypeReference<LinkedHashMap<String, Object>> ROW_TYPE =
+            new TypeReference<LinkedHashMap<String, Object>>()
+            {
+            };
 
     /** 对外类型语义名 → Postgres 类型 */
     private static final Map<String, String> COLUMN_TYPES = Map.ofEntries(
@@ -231,6 +244,104 @@ public class AppDataService
         List<AppDataTable> tables = new ArrayList<>();
         byTable.forEach((name, columns) -> tables.add(new AppDataTable(name, columns)));
         return tables;
+    }
+
+    /**
+     * 读一页行数据(只读,供预览面板的「数据」页浏览)。
+     *
+     * <p>走 {@code to_jsonb(t)} 而不是逐列取值:时间戳 / jsonb / numeric / 数组都由 PG 统一
+     * 序列化成 JSON,前端拿到的就是能直接渲染的结构,不用在这里枚举类型。
+     *
+     * <p>排序:有 {@code id} 列时按 id 倒序(后建的在后,浏览时最新的在最上面);
+     * 没有就退回 {@code created_at}(建表时自动补),都没有则不排序。
+     */
+    public List<Map<String, Object>> selectRows(long appId, String table, int limit, int offset)
+    {
+        requireEnabled();
+        String from = qualified(appId, table);
+        int safeLimit = Math.max(1, Math.min(limit <= 0 ? 50 : limit, MAX_BROWSE_ROWS));
+        int safeOffset = Math.max(0, offset);
+        String order = rowOrderBy(appId, table);
+        String sql = "select to_jsonb(t)::text from (select * from " + from
+                + (order.isEmpty() ? "" : " order by " + order)
+                + " limit " + safeLimit + " offset " + safeOffset + ") t";
+        List<Map<String, Object>> rows = new ArrayList<>();
+        try (Connection connection = openConnection();
+                PreparedStatement statement = connection.prepareStatement(sql);
+                ResultSet rs = statement.executeQuery())
+        {
+            while (rs.next())
+            {
+                String json = rs.getString(1);
+                if (json == null)
+                {
+                    continue;
+                }
+                try
+                {
+                    rows.add(ROW_JSON.readValue(json, ROW_TYPE));
+                }
+                catch (com.fasterxml.jackson.core.JsonProcessingException e)
+                {
+                    throw new ServiceException("行数据解析失败: " + e.getOriginalMessage());
+                }
+            }
+        }
+        catch (SQLException e)
+        {
+            throw new ServiceException("应用数据层查询失败: " + e.getMessage());
+        }
+        return rows;
+    }
+
+    /** 表的总行数(数据页显示「共 N 行」)。 */
+    public long countRows(long appId, String table)
+    {
+        requireEnabled();
+        String sql = "select count(*) from " + qualified(appId, table);
+        try (Connection connection = openConnection();
+                PreparedStatement statement = connection.prepareStatement(sql);
+                ResultSet rs = statement.executeQuery())
+        {
+            return rs.next() ? rs.getLong(1) : 0L;
+        }
+        catch (SQLException e)
+        {
+            throw new ServiceException("应用数据层查询失败: " + e.getMessage());
+        }
+    }
+
+    /** 浏览时的默认排序:优先 id(自增,顺序稳定),其次 created_at。 */
+    private String rowOrderBy(long appId, String table)
+    {
+        Set<String> columns = new HashSet<>();
+        String sql = "select column_name from information_schema.columns where table_schema = ? and table_name = ?";
+        try (Connection connection = openConnection();
+                PreparedStatement statement = connection.prepareStatement(sql))
+        {
+            statement.setString(1, schemaName(appId));
+            statement.setString(2, table);
+            try (ResultSet rs = statement.executeQuery())
+            {
+                while (rs.next())
+                {
+                    columns.add(rs.getString(1));
+                }
+            }
+        }
+        catch (SQLException e)
+        {
+            throw new ServiceException("应用数据层查询失败: " + e.getMessage());
+        }
+        if (columns.contains("id"))
+        {
+            return quote("id") + " desc";
+        }
+        if (columns.contains("created_at"))
+        {
+            return quote("created_at") + " desc";
+        }
+        return "";
     }
 
     /** 建表 DDL(包级可见,便于测试断言)。 */

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { openApp, getAppPublish, publishApp, unpublishApp } from '../api/app'
 import { toast, confirmDanger } from '@agenthub-cloud/ui'
 import AppAssistantPanel from './AppAssistantPanel.vue'
+import AppDataPanel from './AppDataPanel.vue'
 import { bindAppPageCaller, unbindAppPageCaller } from '../lib/appPageBridge'
 
 /**
@@ -34,6 +35,12 @@ const props = defineProps({
 const emit = defineEmits(['close', 'opened'])
 
 const frameRef = ref(null)
+/**
+ * 面板内的两页:预览(应用页面)/ 数据(这个应用的数据表)。
+ *
+ * <p>数据页只对归属人显示 —— 应用使用者看的是页面,不应该看到原始表。
+ */
+const tab = ref('preview')
 const frameSrc = ref('')
 const frameKey = ref(0)
 const loading = ref(false)
@@ -87,6 +94,7 @@ async function loadPublishState() {
 async function loadPreview() {
   const appId = effectiveAppId.value
   if (!props.visible || !appId) return
+  tab.value = 'preview'
   loading.value = true
   errorText.value = ''
   frameSrc.value = ''
@@ -393,7 +401,27 @@ defineExpose({ reload })
       <div class="app-preview__title">
         <span class="app-preview__dot" :class="{ 'is-busy': loading }"></span>
         <strong :title="appName">{{ appName }}</strong>
-        <span class="app-preview__badge">预览</span>
+
+        <!-- 归属人:两页切换;非归属人(分享链接打开的人)只有预览,保留原来的徽标 -->
+        <div v-if="isOwner" class="app-preview__tabs" role="tablist" aria-label="预览与数据">
+          <button
+            type="button"
+            role="tab"
+            class="app-preview__tab"
+            :class="{ 'is-on': tab === 'preview' }"
+            :aria-selected="tab === 'preview'"
+            @click="tab = 'preview'"
+          >预览</button>
+          <button
+            type="button"
+            role="tab"
+            class="app-preview__tab"
+            :class="{ 'is-on': tab === 'data' }"
+            :aria-selected="tab === 'data'"
+            @click="tab = 'data'"
+          >数据</button>
+        </div>
+        <span v-else class="app-preview__badge">预览</span>
       </div>
 
       <div class="app-preview__actions">
@@ -434,6 +462,7 @@ defineExpose({ reload })
     </header>
 
     <div class="app-preview__body">
+      <div v-show="tab === 'preview'" class="app-preview__stage">
       <div v-if="errorText" class="app-preview__error" role="alert">{{ errorText }}</div>
       <iframe
         v-else-if="frameSrc"
@@ -456,6 +485,10 @@ defineExpose({ reload })
           <span class="spinner" aria-hidden="true"></span>
         </div>
       </Transition>
+      </div>
+
+      <!-- 数据页:这个应用的数据表与行(只读,仅归属人) -->
+      <AppDataPanel v-if="tab === 'data'" :app-id="effectiveAppId" :active="tab === 'data'" />
 
       <!--
         应用内助手:常驻在应用右下角(圆形气泡),展开成浮卡 —— 对齐 baize 的 AppAssistant,
@@ -623,6 +656,47 @@ defineExpose({ reload })
   .app-preview__body { background: #ffffff; }
 }
 
+/* 预览 / 数据 分段:两页宽度稳定,不跟着文字长度抖 */
+.app-preview__tabs {
+  flex: none;
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 999px;
+  background: var(--ai-card-off, #f7faff);
+  border: 1px solid var(--ai-border-2, rgba(30, 64, 175, 0.12));
+
+  .app-preview__tab {
+    height: 20px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 20px;
+    color: var(--ai-text3, #8795a8);
+    cursor: pointer;
+    transition:
+      background-color 140ms var(--ease-out, ease-out),
+      color 140ms var(--ease-out, ease-out),
+      box-shadow 140ms var(--ease-out, ease-out);
+
+    &:hover { color: var(--ai-text2, #475569); }
+
+    &.is-on {
+      background: var(--ai-sheet-bg, #ffffff);
+      color: var(--accent, #2563eb);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--accent, #2563eb);
+      outline-offset: 1px;
+    }
+  }
+}
+
 .app-preview__header {
   display: flex;
   align-items: center;
@@ -737,6 +811,17 @@ defineExpose({ reload })
   flex: 1;
   min-height: 0;
   background: #ffffff;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 预览页(iframe/错误/遮罩)整块收纳:切到数据页时只 display:none,
+   iframe 不卸载 —— 切回来不重新加载、不丢页面状态 */
+.app-preview__stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .app-preview__frame {

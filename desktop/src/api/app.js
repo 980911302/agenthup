@@ -44,3 +44,22 @@ export function unpublishApp(appId) {
     headers: { repeatSubmit: false }
   })
 }
+
+/**
+ * 应用数据表清单(只读,仅归属人)。
+ *
+ * <p>返回 `{ enabled, tables: [{ name, rowCount, columns: [{ name, type, nullable, defaultValue }] }] }`。
+ * `enabled=false` 表示这套部署没接应用数据层,面板据此显示提示而不是报错。
+ */
+export function listAppDataTables(appId) {
+  return request({ url: '/ai/app/' + appId + '/data/tables', method: 'get' })
+}
+
+/** 一页行数据(limit 上限 200) */
+export function listAppDataRows(appId, table, params) {
+  return request({
+    url: '/ai/app/' + appId + '/data/tables/' + encodeURIComponent(table) + '/rows',
+    method: 'get',
+    params
+  })
+}

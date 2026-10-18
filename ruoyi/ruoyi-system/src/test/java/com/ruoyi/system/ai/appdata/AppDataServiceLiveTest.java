@@ -81,6 +81,16 @@ class AppDataServiceLiveTest
                     .GET().build(), 200);
             assertTrue(select.body().contains("live test"), select.body());
 
+            // 控制面只读浏览(预览面板「数据」页走的就是这两个方法):
+            // 行数准确,行内容经 to_jsonb 拿回来字段名与值都可读,id 倒序(新的在前)
+            assertEquals(1L, service.countRows(appId, "notes"), "行数应与写入一致");
+            List<java.util.Map<String, Object>> rows = service.selectRows(appId, "notes", 50, 0);
+            assertEquals(1, rows.size(), String.valueOf(rows));
+            assertEquals("live test", rows.get(0).get("content"), String.valueOf(rows.get(0)));
+            assertTrue(rows.get(0).containsKey("id") && rows.get(0).containsKey("created_at"),
+                    "自动补的两列应出现在行数据里: " + rows.get(0));
+            assertTrue(service.selectRows(appId, "notes", 50, 50).isEmpty(), "越过末页应返回空");
+
             // 隔离:同一令牌换到另一个应用的 profile 必须被拒(42501 权限错误)。
             // 对照应用也要建同名表:表不存在时 PostgREST 先返回 404(PGRST205),
             // 走不到权限判断,也就验证不了隔离本身
