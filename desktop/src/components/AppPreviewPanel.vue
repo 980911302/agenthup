@@ -403,7 +403,7 @@ defineExpose({ reload })
         <strong :title="appName">{{ appName }}</strong>
 
         <!-- 归属人:两页切换;非归属人(分享链接打开的人)只有预览,保留原来的徽标 -->
-        <div v-if="isOwner" class="app-preview__tabs" role="tablist" aria-label="预览与数据">
+        <div v-if="openResult && isOwner" class="app-preview__tabs" role="tablist" aria-label="预览与数据">
           <button
             type="button"
             role="tab"
