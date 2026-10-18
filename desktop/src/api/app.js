@@ -17,6 +17,17 @@ export function openApp(appId) {
   })
 }
 
+// 重新构建:在应用工作区执行 sh check.sh build(同步等,十几到三十秒)
+// 构建失败不是 HTTP 错误 —— data.success=false + data.log 里是脚本输出
+export function buildApp(appId) {
+  return request({
+    url: '/ai/app/' + appId + '/build',
+    method: 'post',
+    headers: { repeatSubmit: false },
+    timeout: 200000
+  })
+}
+
 // 发布状态(未发布返回 data=null;顺带返回服务端配置的域名后缀)
 export function getAppPublish(appId) {
   return request({

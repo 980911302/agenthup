@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue'
 import { getAppStats, listAppDataTables } from '../api/app'
 import AppAnalyticsPanel from './AppAnalyticsPanel.vue'
 import AppDataPanel from './AppDataPanel.vue'
-import AppFilesPanel from './AppFilesPanel.vue'
 
 /**
  * 「更多」面:左边菜单 + 右边内容(对齐 Lovable 的 Cloud/More 形态)。
@@ -25,13 +24,12 @@ const props = defineProps({
   appName: { type: String, default: '' }
 })
 
-const emit = defineEmits(['open-publish'])
+const emit = defineEmits(['open-publish', 'open-files'])
 
 const SECTION = {
   overview: 'overview',
   data: 'data',
-  analytics: 'analytics',
-  files: 'files'
+  analytics: 'analytics'
 }
 
 const section = ref(SECTION.overview)
@@ -39,8 +37,7 @@ const section = ref(SECTION.overview)
 const NAV = [
   { key: SECTION.overview, label: '概览', hint: '汇总' },
   { key: SECTION.data, label: '数据', hint: '表与行' },
-  { key: SECTION.analytics, label: '分析', hint: '访问与用量' },
-  { key: SECTION.files, label: '文件', hint: '源码' }
+  { key: SECTION.analytics, label: '分析', hint: '访问与用量' }
 ]
 
 const loading = ref(false)
@@ -171,7 +168,7 @@ function shortNumber(value) {
           </section>
 
           <!-- 文件 -->
-          <section class="app-overview__card app-overview__card--link" role="button" tabindex="0" @click="go(SECTION.files)" @keyup.enter="go(SECTION.files)">
+          <section class="app-overview__card app-overview__card--link" role="button" tabindex="0" @click="emit('open-files')" @keyup.enter="emit('open-files')">
             <header class="app-overview__card-head">
               <span class="app-overview__card-title">文件</span>
               <span class="app-overview__card-sub">源码</span>
@@ -212,11 +209,7 @@ function shortNumber(value) {
         @open-data="go(SECTION.data)"
       />
 
-      <AppFilesPanel
-        v-else
-        :app-id="appId"
-        :active="active && section === SECTION.files"
-      />
+
     </div>
   </div>
 </template>

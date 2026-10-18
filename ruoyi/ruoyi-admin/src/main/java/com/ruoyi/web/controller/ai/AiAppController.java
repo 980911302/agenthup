@@ -20,6 +20,7 @@ import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.core.page.TableDataInfo;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.system.ai.app.AppBuildService;
 import com.ruoyi.system.ai.app.AppPageBridge;
 import com.ruoyi.system.ai.app.AiAppPreviewService;
 import com.ruoyi.system.ai.app.AiAppPublishProperties;
@@ -51,6 +52,9 @@ public class AiAppController extends BaseController
 
     @Autowired
     private IAiAppPublishService aiAppPublishService;
+
+    @Autowired
+    private AppBuildService appBuildService;
 
     @Autowired
     private AiAppPreviewService aiAppPreviewService;
@@ -122,6 +126,31 @@ public class AiAppController extends BaseController
         String domain = body == null ? null : body.getDomain();
         AiAppPublish record = aiAppPublishService.publish(appId, getUserId(), getUsername(), domain);
         return success(record);
+    }
+
+    /**
+     * 重新构建:在应用工作区执行 {@code sh check.sh build}。
+     *
+     * <p>预览面板右上角那个按钮用它。此前那里是 reload iframe —— 对「我改完了想看最新效果」
+     * 没用,产物没变 reload 多少次都一样;真正要做的是重新跑一次构建。
+     *
+     * <p><b>构建失败不是 500</b>:脚本的退出码与日志原样回给前端显示,让人直接看到哪一步挂了。
+     * 只有「应用不存在 / 不是归属人 / 没有源码目录」这类前置问题才抛异常。
+     */
+    @Log(title = "应用重新构建", businessType = BusinessType.OTHER)
+    @PostMapping("/{appId}/build")
+    public AjaxResult build(@PathVariable Long appId)
+    {
+        AiApp app = aiAppService.selectAiAppById(appId);
+        if (app == null)
+        {
+            throw new ServiceException("应用不存在或无权访问");
+        }
+        if (!getUserId().equals(app.getOwnerUserId()))
+        {
+            throw new ServiceException("只有应用归属人可以重新构建");
+        }
+        return success(appBuildService.build(app));
     }
 
     /** 下线:删除发布台账与发布目录,域名随之释放给别的应用 */

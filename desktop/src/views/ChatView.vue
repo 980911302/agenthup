@@ -1067,6 +1067,16 @@ onBeforeUnmount(() => {
 
 /* 工作区悬浮侧边按钮 - 右边垂直居中 */
 /* 侧栏入口按钮组 - 右边垂直居中(按钮高度随文案不同,必须成组排,不能各自算偏移) */
+/*
+ * 右侧栏入口:一条贴着侧栏左缘的垂直轨道。
+ *
+ * 原先是两张各自带圆角、实心底色(墨/蓝)和重阴影的「贴纸」,中间还留 10px 缝 ——
+ * 未激活的那张视觉重量比它旁边的面板还大,两张一深一浅并排,看起来像两个不相干的
+ * 浮标悬在聊天区右边,而不是侧栏的标签。
+ *
+ * 现在容器自己是那块「轨道」(白底 + 左圆角 + 一道柔和阴影),按钮退化成轨道里的分段:
+ * 未激活只有图标与文字、无底色,激活才上底色。视觉重量压在轨道上,不在单个按钮上。
+ */
 .chat__fabs {
   position: absolute;
   right: 0;
@@ -1075,8 +1085,14 @@ onBeforeUnmount(() => {
   z-index: 20;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--divider);
+  border-right: none;
+  border-radius: 14px 0 0 14px;
+  background: var(--bg-elevated);
+  box-shadow: -8px 0 24px rgba(15, 23, 42, 0.08), -2px 0 6px rgba(15, 23, 42, 0.04);
 }
 
 .chat__workspace-fab {
@@ -1087,28 +1103,26 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  width: 48px;
-  padding: 14px 0;
-  border-radius: 12px 0 0 12px;
-  border: 1px solid var(--accent-border);
-  border-right: none;
-  background: var(--accent);
-  color: #ffffff;
+  width: 44px;
+  padding: 12px 0;
+  border: none;
+  /* 右侧不收圆角:轨道贴着侧栏左缘,收了会在交界处露出一道白牙 */
+  border-radius: 10px 0 0 10px;
+  background: transparent;
+  color: var(--text-tertiary);
   cursor: pointer;
-  box-shadow: -4px 0 20px rgba(37, 99, 235, 0.25), -2px 0 8px rgba(37, 99, 235, 0.15);
-  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: none;
+  /* 不再改宽度 —— 轨道是固定宽的容器,撑宽会把另一个按钮挤变形 */
+  transition: background 0.18s ease, color 0.18s ease;
 
   &:hover {
-    width: 54px;
-    background: var(--accent-hover, #1d4ed8);
-    box-shadow: -6px 0 28px rgba(37, 99, 235, 0.35), -2px 0 12px rgba(37, 99, 235, 0.2);
+    background: var(--bg-hover);
+    color: var(--text);
   }
 
   &.is-active {
-    background: var(--bg-elevated);
+    background: var(--accent-weak);
     color: var(--accent);
-    border-color: var(--accent-border);
-    box-shadow: -4px 0 16px var(--accent-weak), -2px 0 6px var(--accent-weak);
   }
 }
 
@@ -1121,24 +1135,22 @@ onBeforeUnmount(() => {
   line-height: 1;
 }
 
-/* 应用入口走墨色,不与工作区抢同一个蓝 */
+/*
+ * 应用入口:激活态走墨色,与工作区的蓝区分开 —— 两个入口同时存在时,
+ * 光看底色就知道现在开的是哪一个。未激活与工作区一致(无底色),不抢注意力。
+ */
 .chat__app-fab {
-  background: var(--text);
-  color: var(--bg-elevated);
-  border-color: transparent;
-  box-shadow: -4px 0 20px rgba(15, 23, 42, 0.18), -2px 0 8px rgba(15, 23, 42, 0.1);
+  background: transparent;
+  color: var(--text-tertiary);
 
   &:hover {
-    background: var(--text);
-    filter: brightness(1.08);
-    box-shadow: -6px 0 28px rgba(15, 23, 42, 0.26), -2px 0 12px rgba(15, 23, 42, 0.14);
+    background: var(--bg-hover);
+    color: var(--text);
   }
 
   &.is-active {
-    background: var(--bg-elevated);
+    background: var(--bg-raised);
     color: var(--text);
-    border-color: var(--border-strong);
-    box-shadow: -4px 0 16px rgba(15, 23, 42, 0.12);
   }
 }
 

@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { openApp, getAppPublish, publishApp, unpublishApp } from '../api/app'
+import { openApp, getAppPublish, publishApp, unpublishApp, buildApp } from '../api/app'
 import { toast, confirmDanger } from '@agenthub-cloud/ui'
 import AppAssistantPanel from './AppAssistantPanel.vue'
+import AppFilesPanel from './AppFilesPanel.vue'
 import AppMorePanel from './AppMorePanel.vue'
 import { bindAppPageCaller, unbindAppPageCaller } from '../lib/appPageBridge'
 
@@ -42,6 +43,12 @@ const frameRef = ref(null)
  * 只对归属人出现:应用使用者看的是页面,不需要看表与统计。
  */
 const mode = ref('preview')
+
+/** 构建中(按钮转圈并禁用,避免并发跑两次 check.sh) */
+const building = ref(false)
+/** 最近一次构建的脚本输出;失败时展开给用户看 */
+const buildLog = ref('')
+const buildFailed = ref(false)
 const frameSrc = ref('')
 const frameKey = ref(0)
 const loading = ref(false)
@@ -127,6 +134,37 @@ async function loadPreview() {
 /** 重新打开:换新票据并重载 iframe(代码改过后要先让智能体重跑 sh check.sh build) */
 function reload() {
   void loadPreview()
+}
+
+/**
+ * 重新构建:跑一次 app/check.sh build,成功后再 reload 预览。
+ *
+ * <p>这里原先是 reload iframe。但「我改完了想看最新效果」要的是<b>重新出产物</b> ——
+ * 产物没变的话 reload 多少次看到的都是旧页面,按钮等于没用。
+ *
+ * <p>构建失败不弹错误条而是展开日志面板:脚本输出里有具体哪一步挂了(类型错误/缺文件),
+ * 那才是用户要看的东西,压成一行「构建失败」等于把答案丢了。
+ */
+async function rebuild() {
+  if (building.value || !effectiveAppId.value) return
+  building.value = true
+  buildLog.value = ''
+  buildFailed.value = false
+  try {
+    const res = await buildApp(effectiveAppId.value)
+    const data = res?.data || {}
+    buildLog.value = String(data.log || '')
+    buildFailed.value = !data.success
+    if (data.success) {
+      // 产物换了,iframe 必须重新取一次,否则还是旧页面
+      await loadPreview()
+    }
+  } catch (e) {
+    buildFailed.value = true
+    buildLog.value = e?.message || '构建请求失败'
+  } finally {
+    building.value = false
+  }
 }
 
 /**
@@ -424,9 +462,23 @@ defineExpose({ reload })
             type="button"
             role="tab"
             class="app-preview__tab"
+            :class="{ 'is-on': mode === 'files' }"
+            :aria-selected="mode === 'files'"
+            :title="mode === 'files' ? undefined : '文件:智能体写的源码(只读)'"
+            @click="mode = 'files'"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>
+            </svg>
+            <span v-if="mode === 'files'">文件</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="app-preview__tab"
             :class="{ 'is-on': mode === 'more' }"
             :aria-selected="mode === 'more'"
-            :title="mode === 'more' ? undefined : '更多:概览 / 数据 / 分析 / 文件'"
+            :title="mode === 'more' ? undefined : '更多:概览 / 数据 / 分析'"
             @click="mode = 'more'"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -460,8 +512,15 @@ defineExpose({ reload })
             </svg>
           </button>
 
-          <button type="button" class="icon-btn" title="重新加载预览" aria-label="刷新" :disabled="loading" @click="reload">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" :class="{ 'is-spinning': loading }">
+          <button
+            type="button"
+            class="icon-btn"
+            :title="building ? '正在构建…' : '重新构建(在工作区执行 check.sh build),完成后自动刷新预览'"
+            aria-label="重新构建"
+            :disabled="building || loading"
+            @click="rebuild"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" :class="{ 'is-spinning': building }">
               <path d="M20 11a8 8 0 1 0-2.34 6M20 5v6h-6"/>
             </svg>
           </button>
@@ -478,6 +537,19 @@ defineExpose({ reload })
     <div class="app-preview__body">
       <div v-show="mode === 'preview'" class="app-preview__stage">
       <div v-if="errorText" class="app-preview__error" role="alert">{{ errorText }}</div>
+
+      <!-- 构建失败:展开脚本输出。保留尾部(服务端已截),结论与报错都在末尾 -->
+      <div v-if="buildFailed && buildLog" class="app-preview__buildlog" role="alert">
+        <header class="app-preview__buildlog-head">
+          <strong>构建失败</strong>
+          <button type="button" class="icon-btn" title="关闭" aria-label="关闭" @click="buildFailed = false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 6l12 12M18 6L6 18"/>
+            </svg>
+          </button>
+        </header>
+        <pre class="app-preview__buildlog-body">{{ buildLog }}</pre>
+      </div>
       <iframe
         v-else-if="frameSrc"
         ref="frameRef"
@@ -501,6 +573,10 @@ defineExpose({ reload })
       </Transition>
       </div>
 
+      <!-- 文件:源码树(只读)。与预览平级 —— 看代码和看页面是两件常并排做的事,
+           埋进「更多」要多点一次,所以提到顶栏 -->
+      <AppFilesPanel v-if="mode === 'files'" :app-id="effectiveAppId" :active="mode === 'files'" />
+
       <!-- 更多:概览 / 数据 / 分析(左菜单 + 右内容,仅归属人) -->
       <AppMorePanel
         v-if="mode === 'more'"
@@ -509,6 +585,7 @@ defineExpose({ reload })
         :app-name="appName"
         :publish-record="publishRecord"
         @open-publish="openPublish"
+        @open-files="mode = 'files'"
       />
 
       <!--
@@ -1310,4 +1387,50 @@ defineExpose({ reload })
   50% { opacity: 0.3; }
 }
 
+
+/*
+ * 构建失败的脚本输出。不压成一行错误条 —— 用户要看的就是「哪一步挂了」,
+ * 而那在 tsc / vite 的多行报错里。限高 + 滚动,别把预览整个盖掉。
+ */
+.app-preview__buildlog {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 12px;
+  z-index: 6;
+  max-height: 60%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: var(--bg-elevated, #ffffff);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+  overflow: hidden;
+}
+
+.app-preview__buildlog-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--divider, #e2e8f0);
+  color: #dc2626;
+  font-size: 13px;
+}
+
+.app-preview__buildlog-body {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text, #0f172a);
+}
 </style>
