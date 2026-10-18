@@ -160,8 +160,9 @@ public final class ToolBudget
         this.maxResultChars = maxResultChars;
         this.maxResultLines = maxResultLines > 0 ? maxResultLines : DEFAULT_MAX_RESULT_LINES;
         this.inputBudget = Math.max(inputBudget, 0);
-        this.softTokenRatio = clampRatio(softTokenRatio, 0.75);
-        this.hardTokenRatio = clampRatio(hardTokenRatio, 0.90);
+        // 兜底值与 ToolBudgetRegistry 的 @Value 一致:退回 0.75 会让压缩永不触发
+        this.softTokenRatio = clampRatio(softTokenRatio, 0.99);
+        this.hardTokenRatio = clampRatio(hardTokenRatio, 0.995);
         this.exitBehavior = exitBehavior != null ? exitBehavior : ExitBehavior.END;
         this.perToolLimits = perToolLimits != null ? perToolLimits : Collections.emptyMap();
         this.session = session != null ? session : new SessionTally();

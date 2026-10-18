@@ -220,9 +220,15 @@ ai:
       max-total-chars: 1000000
       # prompt_tokens 占输入预算(contextWindow−maxOutput)的软/硬比例。
       # 轮次与字符都是间接指标;真正会撑爆窗口的是 prompt 本身。
-      # 见 docs/ai/ai-context-compactor-design.md §3.1
-      soft-token-ratio: 0.75
-      hard-token-ratio: 0.90
+      #
+      # ⚠️ 这两个值与压缩触发线是一对,改一个就要回来核另一个:
+      # 压缩走绝对预留式(inputBudget − reserve-tokens),大窗口模型的触发线在 ~98%,
+      # 所以这里必须高于它 —— 否则工具预算先判 PROMPT_TOKENS 耗尽、让模型收尾,
+      # 压缩一次都轮不到(表现只是「对话莫名提前结束」,极难归因)。
+      # 代价是工具预算的 prompt 闸基本退出工作,收敛全靠压缩 + OverflowGuard。
+      # ContextBudgetTest#threshold_firesBeforeToolBudgetSoftCeiling 钉住这条线。
+      soft-token-ratio: 0.99
+      hard-token-ratio: 0.995
       # 软上限行为: END=把说明当 tool result 让模型收尾; ERROR=直接抛异常中断运行
       # 见 docs/ai/ai-borrowed-capabilities.md §1.1 ExitBehavior
       exit-behavior: END
@@ -341,18 +347,26 @@ ai:
       # 而重读的 prompt 照样要付钱。摘要是有结构的有损,比占位替换保真得多。
       compact:
         enabled: true
-        # 触发压缩的 token 绝对上限,与比例线(sys_config 的 ai.context.compactThreshold,
-        # 默认 60%)取小。0=只按比例。
+        # ---- 触发线与压缩幅度:绝对预留式,对标 pi 的 shouldCompact / keepRecentTokens ----
         #
-        # 为什么要有绝对上限:纯比例制在超大窗口模型上等于不设防 —— 1M 窗口、maxOutput
-        # 12.8 万的模型 inputBudget 是 87.2 万,60% 就是 52.3 万,那之前每轮都在重发
-        # 五十多万 token 的 prompt。窗口是「能装多少」不是「该装多少」,计费按每次调用的
-        # prompt 走,与窗口无关。
+        # 触发线 = inputBudget − reserve-tokens。语义同 pi 的 reserveTokens。
+        # 注意本项目的 inputBudget 已经扣过 max_output_tokens,所以这里留的是摘要本身
+        # 与 token 估算误差的余量,不是第二次输出预留。
+        reserve-tokens: 16384
+        # 压缩后保留的近期历史量,语义同 pi 的 keepRecentTokens。绝对值、不随窗口缩放 ——
+        # 「留多少才够模型接着干活」与窗口多大无关。
         #
-        # 取 20 万:够一个写代码的会话用(对标 Claude Code 约 16 万的实践),又不至于把
-        # 大窗口模型的每轮成本推到五十万以上。与被删掉的 clean.trigger-max-tokens 同源 ——
-        # 那个值的毛病是 6 万太低(读五六个文件就到线),不是「不该有绝对上限」。
-        trigger-max-tokens: 200000
+        # 它和触发线是一对:pi 敢在 ~98% 触发,是因为压完只剩这 2 万 token + 一份摘要,
+        # 一次释放几乎整个窗口。想减少压缩次数(每次都要花一次 LLM 钱)就把这个值调小,
+        # 而不是抬高触发线。
+        keep-recent-tokens: 20000
+        # 触发线的绝对上限,与预留线取小。0=关闭(严格照 pi 的默认)。
+        #
+        # 这是一道成本闸,与 pi 的理念相反:开着它等于说「窗口再大也不要把 prompt 堆过
+        # 这个数」。1M 窗口的模型按预留式算触发线是 85.6 万,每轮重发代价很高;设成
+        # 200000 能把成本压到约四分之一,代价是长任务更早被压缩、更依赖摘要质量。
+        # 按 ai_llm_call 里的真实 prompt_tokens 分布决定要不要开。
+        trigger-max-tokens: 0
         # 保留最近几轮不压缩(以用户消息计一轮)。
         # 太小会把模型刚做过的事也压掉,它会开始重复劳动;太大则压不出空间。
         keep-recent-turns: 4

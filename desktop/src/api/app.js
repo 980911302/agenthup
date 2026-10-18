@@ -63,3 +63,26 @@ export function listAppDataRows(appId, table, params) {
     params
   })
 }
+
+/**
+ * 应用「更多 → 分析」数据:访问(今日/近 N 天)+ 助手用量(按 runtime agent 聚合)。
+ *
+ * <p>访问数据来自页面请求经过后端时的计数(Redis),助手用量来自 ai_llm_call 的既有计量。
+ */
+export function getAppStats(appId, params) {
+  return request({ url: '/ai/app/' + appId + '/stats', method: 'get', params })
+}
+
+/** 应用源码树(只读,跳过 node_modules/dist) */
+export function listAppFiles(appId) {
+  return request({ url: '/ai/app/' + appId + '/files', method: 'get' })
+}
+
+/** 读单个源码文件(文本 ≤200KB;二进制只回大小) */
+export function readAppFile(appId, path) {
+  return request({
+    url: '/ai/app/' + appId + '/files/content',
+    method: 'get',
+    params: { path }
+  })
+}

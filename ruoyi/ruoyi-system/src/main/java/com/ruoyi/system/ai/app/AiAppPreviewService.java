@@ -118,6 +118,24 @@ public class AiAppPreviewService
         }
     }
 
+    /**
+     * 票据 → 应用ID(统计用:拿不到就返回 null,不抛)。
+     *
+     * <p>与 {@link #resolve} 共用同一份票据校验;差别只在「解析失败是正常情况」
+     * —— 过期票据、扫描器乱拼的 URL 都会走到这里。
+     */
+    public Long appIdOfTicket(String ticket)
+    {
+        try
+        {
+            return verify(ticket).getAppId();
+        }
+        catch (RuntimeException e)
+        {
+            return null;
+        }
+    }
+
     // ==================== 内部 ====================
 
     private Ticket verify(String ticket)

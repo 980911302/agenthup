@@ -92,10 +92,22 @@ Maven 多模块(模块分置 `ai/` 与 `ruoyi/` 两组目录),分层:
 2. **ChatMemory 是追加语义**:`DbChatMemory` 直接实现 Spring AI `ChatMemory` 接口而非继承 `Repository`(绕开框架 `saveAll` 的覆盖语义,保住 `ai_chat_message` 审计流);工具往返以 `assistant(tool_calls)` + `tool` 真实消息跨轮保留(对标 OpenCode)。上下文控制**两层**(2026-10-18 从三层收敛,对标 pi):`ContextCompactor` 是唯一主力,**两处触发** —— 每轮开始前(`ChatTurnRunner`,装配之前)+ 工具循环内每批结果之后(`AgentToolLoop.applyContextCompact`,压缩成功即 `rebuildAfterCompact` 从 DB 重建消息列表,边界按 `ContextBudget.target` 收敛);`ContextOverflowGuard`(发送前按整轮丢弃)是压缩失败或仍超线时的兜底。**原轮内清理层 `ContextCleaner` 已删除**:它回写的 `pruned` 标记被 `DbChatMemory` 装配时消费,清一次就**永久**降级,而 6 万 token 的固定触发线让 200k 窗口只用到 31% 就开始毁上下文 —— 写代码的会话里工具结果就是工作材料,清掉只会让模型重读。详见 `docs/上下文与记忆模块.md §2.9`。**改造后新增一条调参链约束**(与决策 11 的四级超时同理):
    压缩线必须早于工具预算的两道闸,否则 run 会先被工具预算终止、压缩永远轮不到 ——
    ① `ai.chat.tool.max-total-chars`(字符,÷4 折成 token)> 压缩线对应的工具贡献;
-   ② 压缩线 < `ai.chat.tool.soft-token-ratio × inputBudget`(默认 0.75)。
-   现值:压缩线 `min(inputBudget×60%, 20万 token)`,① 100 万字符≈25 万 token,② 0.75。
-   这条链原先由已删除的清理层隐式配平(它的线是 60% 与 6 万取小,和 ① 的旧值 20 万字符
-   对应的 prompt 恰好同量级);清理层删掉后必须显式维持,`ContextBudgetTest` 钉住了 ②。
+   ② 压缩线 < `ai.chat.tool.soft-token-ratio × inputBudget`。
+   **压缩走绝对预留式**(2026-10-18 改,对标 pi 的 `shouldCompact`):触发线
+   `inputBudget − ai.chat.context.compact.reserve-tokens`(16384),目标线
+   `keep-recent-tokens`(20000,绝对值不随窗口缩放,语义同 pi 的 `keepRecentTokens`)。
+   比例制在超大窗口上会把触发线推到荒谬的绝对值(1M 窗口 ×60% = 52 万),而「留多少才够
+   模型接着干活」与窗口多大无关。现值:deepseek 触发线 85.6 万(98.1%)、目标 2 万,
+   ① 100 万字符≈25 万 token,② **0.99/0.995**。
+   **触发线与压缩幅度是一对**:pi 敢在 ~98% 触发是因为压完只剩 2 万 token + 摘要,
+   一次释放几乎整个窗口;比例制「60% 触发压到 40%」每次只腾 20%,压缩调用频繁得多。
+   想减少压缩次数就调小 `keep-recent-tokens`,不是抬高触发线。
+   代价要清楚:触发线贴预算上限意味着压缩介入前每轮 prompt 很大,且压缩失败时留给
+   `ContextOverflowGuard` 的余地只有 reserve 这点 —— 这是用成本换上下文完整性。
+   需要成本闸时开 `trigger-max-tokens`(默认 0 关闭,设 20 万可把 deepseek 的成本压到约 1/4)。
+   `sys_config` 的 `ai.context.compactThreshold` / `compactTarget` 两个键**已废弃**(比例制遗留)。
+   这条链原先由已删除的清理层隐式配平;清理层删掉后必须显式维持,
+   `ContextBudgetTest#threshold_firesBeforeToolBudgetSoftCeiling` 钉住 ②。
    第一层(工具输出截断)**按方向裁**:`ToolResultText.keepFor(toolName)` 给 bash 保尾、read/grep/find/ls 保头、未知工具两端各半,且相反端恒留一小块 —— 两端分别装着 bash 的「全文路径」和 read 的「Continue with offset=N」,一刀切会把模型取回全文的唯一线索切掉;方向**三处同源**(本轮 / 跨轮重建 / tokens),漏传等于每轮改一遍消息前缀。bash 截断时全文落**会话工作区** `truncated/`、提示里给工作区相对路径(原先落系统临时目录,`ProjectPaths.resolve` 一律拒绝工作区外绝对路径,模型根本读不到)。
    压缩提要是**结构化**的(`SUMMARY_TEMPLATE`:目标 / 约束与偏好 / 进展 / 关键决策 / 下一步 / 关键上下文),第二次压缩走**增量更新**(`<previous-summary>` 带上一份正文 —— 新 SUMMARY 会顶掉旧的,不续写就把第一份里的目标与待办整段丢掉),附录(`<read-files>` / `<modified-files>` / 技能规则原文)由 `SummaryAppendix` 直接拼接并跨压缩累计,**喂模型前必须先摘掉**(否则模型抄一遍、代码再拼一遍)。
 3. **Run 引擎与 WebSocket 解耦**:`ChatRunEventBroker` 三投递(Stream 实时回放 + Redis Pub/Sub 跨实例广播 + 进程内 ApplicationEvent),长对话可跨节点,任一节点完成一轮推理所有持同 runId 的连接都能收到。chunk 消费经 `AgentToolLoop` 的 `publishOn(boundedElastic)` 离开 WebClient 共享的 nio 事件循环;每事件 Redis 往返 6→2 次(INCR 先行,其余 5 步一次 pipeline);seq 单调性的最终保证是 broker 的 per-run `synchronized` 临界区,与线程归属无关。
