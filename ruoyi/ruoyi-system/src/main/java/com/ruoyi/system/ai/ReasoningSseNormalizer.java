@@ -2,12 +2,14 @@ package com.ruoyi.system.ai;
 
 import java.nio.charset.StandardCharsets;
 
+import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -23,6 +25,10 @@ import reactor.core.publisher.Flux;
  * 思考开关打开也写不出 THINKING 行。这里在进 Spring AI 之前,把文本型 {@code reasoning}
  * 抄到 {@code reasoning_content}。已有非空 {@code reasoning_content} 时不动,避免盖掉
  * DeepSeek 官方字段。
+ *
+ * <p>同时在 Spring AI 反序列化前识别上游 SSE 错误。兼容渠道会在 HTTP 200 的流中
+ * 发送 {@code error} 或 {@code finish_reason="error"},后者不在 Spring AI 的枚举内。
+ * 必须把真实错误转成失败信号,不能改成 stop 或忽略,否则残缺回答/工具调用会被当作成功。
  */
 public final class ReasoningSseNormalizer
 {
@@ -33,11 +39,8 @@ public final class ReasoningSseNormalizer
     }
 
     /**
-     * 改写一行 SSE。不是 {@code data:} JSON、或没有可抄的文本思考时原样返回。
-     */
-    /**
      * 挂到聊天模型的 WebClient 上。按行改写 SSE,半行留到下一个 chunk。
-     * 解析失败时该行原样透传,不影响正文。
+     * JSON 解析失败时原样透传;上游显式错误则终止流。
      */
     public static ExchangeFilterFunction filter()
     {
@@ -93,6 +96,11 @@ public final class ReasoningSseNormalizer
 
     private static ClientResponse rewriteBody(ClientResponse response)
     {
+        // HTTP 错误保留 WebClient 原生的状态码与异常处理,这里只适配成功响应中的流内错误。
+        if (!response.statusCode().is2xxSuccessful())
+        {
+            return response;
+        }
         StreamBuffer buffer = new StreamBuffer();
         DefaultDataBufferFactory factory = new DefaultDataBufferFactory();
         return response.mutate()
@@ -159,23 +167,72 @@ public final class ReasoningSseNormalizer
             json = line.substring(jsonStart);
         }
         String payload = json.trim();
-        if (payload.isEmpty() || "[DONE]".equals(payload) || !payload.contains("\"reasoning\""))
+        if (payload.isEmpty() || "[DONE]".equals(payload)
+                || (!payload.contains("\"reasoning\"") && !payload.contains("\"error\"")))
         {
             return line;
         }
+        JsonNode root;
         try
         {
-            JsonNode root = MAPPER.readTree(payload);
-            if (!(root instanceof ObjectNode) || !copyChoices(root.get("choices")))
-            {
-                return line;
-            }
-            return prefix + MAPPER.writeValueAsString(root);
+            root = MAPPER.readTree(payload);
         }
-        catch (Exception ignored)
+        catch (JsonProcessingException ignored)
         {
             return line;
         }
+        if (!(root instanceof ObjectNode))
+        {
+            return line;
+        }
+        // 放在容错解析的 catch 外面:上游失败不能被吞掉再送去做枚举反序列化。
+        checkUpstreamError(root);
+        if (!copyChoices(root.get("choices")))
+        {
+            return line;
+        }
+        return prefix + root;
+    }
+
+    private static void checkUpstreamError(JsonNode root)
+    {
+        JsonNode error = root.get("error");
+        if (error != null && !error.isNull())
+        {
+            throw upstreamError(error);
+        }
+        JsonNode choices = root.get("choices");
+        if (choices == null || !choices.isArray())
+        {
+            return;
+        }
+        for (JsonNode choice : choices)
+        {
+            error = choice.get("error");
+            if (error != null && !error.isNull())
+            {
+                throw upstreamError(error);
+            }
+            if ("error".equals(choice.path("finish_reason").asText()))
+            {
+                throw new NonTransientAiException("上游模型流式响应失败（finish_reason=error，未提供错误详情）");
+            }
+        }
+    }
+
+    private static NonTransientAiException upstreamError(JsonNode error)
+    {
+        // 只输出 message/code,不把 metadata、原始响应或请求内容塞进前端错误。
+        String message = error.isTextual() ? error.asText() : scalarText(error.get("message"));
+        String code = scalarText(error.get("code"));
+        String detail = message == null || message.isBlank() ? "上游未提供错误详情" : message;
+        return new NonTransientAiException("上游模型流式响应失败"
+                + (code == null || code.isBlank() ? "" : "（code=" + code + "）") + "：" + detail);
+    }
+
+    private static String scalarText(JsonNode node)
+    {
+        return node != null && !node.isNull() && node.isValueNode() ? node.asText() : null;
     }
 
     private static boolean copyChoices(JsonNode choices)
