@@ -255,6 +255,7 @@
         <module>ai/ai-kb</module>
         <module>ai/ai-tool</module>
         <module>ai/tool-mcp-server</module>
+        <module>ai/cloudbox-server</module>
         <!-- RuoYi 框架层与业务实现 -->
         <module>ruoyi/ruoyi-admin</module>
         <module>ruoyi/ruoyi-framework</module>

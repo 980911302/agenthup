@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <parent>
+        <artifactId>ruoyi</artifactId>
+        <groupId>com.ruoyi</groupId>
+        <version>3.9.2</version>
+        <relativePath>../../pom.xml</relativePath>
+    </parent>
+    <modelVersion>4.0.0</modelVersion>
+
+    <artifactId>cloudbox-server</artifactId>
+    <description>
+        云电脑节点的独立 MCP server:把「浏览器操作」(CDP)与「桌面操作」(xdotool/scrot)
+        做成可通过 streamable HTTP 消费的工具集,让 agent 在云端的 Chromium/桌面上干活,
+        而不是占用用户自己的浏览器。工具名统一 vm 前缀,避免与浏览器插件的渠道工具
+        (click/navigate/readPage…)在 ai_tool.tool_code 上撞名。
+        详见 cloudbox-server/README.md。
+    </description>
+
+    <dependencies>
+
+        <!-- 复用 ruoyi-system 的工作区护栏(WorkspaceSandbox / WorkspaceContext /
+             WorkspaceTreeWalker)与 AiToolProperties —— 零逻辑复制,沙箱语义与主应用同源。 -->
+        <dependency>
+            <groupId>com.ruoyi</groupId>
+            <artifactId>ruoyi-system</artifactId>
+        </dependency>
+
+        <!-- streamable HTTP 传输需要 embedded Tomcat + servlet API。
+             mcp-core 的 HttpServletStreamableServerTransportProvider 由 ruoyi-system
+             的 spring-ai-starter-mcp-client 传递进 classpath,零新增。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <excludeDevtools>true</excludeDevtools>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>repackage</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+        <finalName>${project.artifactId}</finalName>
+    </build>
+
+</project>

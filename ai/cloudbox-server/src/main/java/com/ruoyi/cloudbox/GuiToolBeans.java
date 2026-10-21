@@ -1,0 +1,66 @@
+package com.ruoyi.cloudbox;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.ruoyi.cloudbox.browser.BrowserSession;
+import com.ruoyi.cloudbox.browser.BrowserTools;
+import com.ruoyi.cloudbox.browser.CdpClient;
+import com.ruoyi.cloudbox.desktop.DesktopTools;
+import com.ruoyi.system.tool.AiToolProperties;
+
+/**
+ * 装配云电脑的工具集。
+ *
+ * <p><b>与 tool-mcp-server 的取舍一致</b>:工具类不依赖 Spring 上下文(单测里
+ * {@code new Xxx(props)} 就能构造),这里手动 new,不扫描 {@code com.ruoyi.system} ——
+ * 否则会把几百个 Service/Mapper 的 {@code @Component} 一起拉进来。
+ *
+ * <p><b>桌面组可关</b>:没有 X11 的节点(纯 headless 沙箱)把
+ * {@code ruoyi.ai.cloudbox.desktop.enabled} 设 false,浏览器工具照常可用。
+ */
+@Configuration
+public class GuiToolBeans
+{
+    /**
+     * CDP 客户端整个进程共用一个:它内部维护「当前页面」的 WebSocket 与事件表,
+     * 每次请求新建连接会让事件等待全部失效。
+     */
+    @Bean(destroyMethod = "close")
+    public CdpClient cdpClient(CloudboxProperties props)
+    {
+        return new CdpClient(props.getBrowser().getCdpUrl(),
+                props.getBrowser().getConnectTimeoutMs());
+    }
+
+    @Bean
+    public BrowserSession browserSession(CdpClient cdpClient,
+                                         CloudboxProperties props,
+                                         AiToolProperties aiToolProperties)
+    {
+        return new BrowserSession(cdpClient, props, aiToolProperties);
+    }
+
+    @Bean
+    public DesktopTools desktopTools(AiToolProperties aiToolProperties, CloudboxProperties props)
+    {
+        return new DesktopTools(aiToolProperties, props);
+    }
+
+    @Bean
+    public List<ToolCallback> guiToolCallbacks(BrowserSession browserSession,
+                                               DesktopTools desktopTools,
+                                               CloudboxProperties props)
+    {
+        List<ToolCallback> callbacks = new ArrayList<>(BrowserTools.all(browserSession));
+        if (props.getDesktop().isEnabled())
+        {
+            callbacks.addAll(desktopTools.tools());
+        }
+        return List.copyOf(callbacks);
+    }
+}

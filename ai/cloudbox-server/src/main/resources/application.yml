@@ -1,0 +1,82 @@
+# ============================================================================
+# 云电脑节点 MCP server(浏览器 + 桌面操作)
+# 运行:  java -jar cloudbox-server.jar
+# 文档:  cloudbox-server/README.md
+# ============================================================================
+server:
+  port: 8091
+  shutdown: graceful
+
+spring:
+  application:
+    name: agent-cloudbox
+  main:
+    banner-mode: off
+  # 本模块同样零数据库零中间件,排除清单与 tool-mcp-server 保持一致。
+  autoconfigure:
+    exclude:
+        - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+        - org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration
+        - org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration
+        - org.mybatis.spring.boot.autoconfigure.MybatisAutoConfiguration
+        - org.mybatis.spring.boot.autoconfigure.MybatisLanguageDriverAutoConfiguration
+        - com.github.pagehelper.autoconfigure.PageHelperAutoConfiguration
+        - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+        - org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration
+        - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+        - org.springframework.boot.autoconfigure.sql.init.SqlInitializationAutoConfiguration
+        # 与 tool-mcp-server 同:无鉴权,靠 ZeroTier 隔离 + 不可猜的 workspaceKey
+        - org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration
+        - org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration
+        - org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+        - org.springframework.boot.autoconfigure.quartz.QuartzAutoConfiguration
+
+ruoyi:
+  ai:
+    tool:
+      # 与 tool-mcp-server 指向同一个根:截图产物落在同一会话目录,
+      # 工作区抽屉(经 tool-mcp-server 的 /ws)能直接看到,不用第二套端点。
+      workspace-root: ${CLOUDBOX_WORKSPACE_ROOT:./agent-java/ai/workspace}
+      workspace-per-session: true
+    cloudbox:
+      # MCP 传输层
+      server:
+        endpoint: /mcp
+        # GUI 操作共享同一个页面/同一块屏幕,默认串行,避免 navigate 与 click 交错
+        max-concurrency: 1
+        request-timeout-seconds: 120
+        keep-alive-seconds: 30
+        # 无会话时的回退工作区键(与 tool-mcp-server 同名同义)
+        workspace-key: _shared
+      # 浏览器(CDP)
+      browser:
+        # 云节点上用 --remote-debugging-port 起 Chromium 后填这里
+        cdp-url: ${CLOUDBOX_CDP_URL:http://127.0.0.1:9222}
+        connect-timeout-ms: 5000
+        # 导航等加载的上限。必须显著小于主应用 MCP client 的
+        # ruoyi.ai.tool.mcp-request-timeout-ms(默认 60000),否则连接先被掐断、
+        # 模型只看到超时,拿不到「页面加载到哪一步」的上下文。
+        navigate-timeout-ms: 25000
+        action-timeout-ms: 15000
+        viewport-width: 1280
+        viewport-height: 800
+        # vmReadPage 默认截断长度(字符)。与 FileTools 的 read 一样,超长只报头尾。
+        read-max-chars: 20000
+      # 桌面(xdotool / scrot)
+      desktop:
+        enabled: true
+        display: ${CLOUDBOX_DISPLAY::1}
+        scrot-bin: scrot
+        xdotool-bin: xdotool
+        # 可选:桌面控制锁。填了就在「人接管」期间拒绝 agent 输入(与 instabox 的
+        # instabox-computer-use-proxy 同语义,阈值见 control-lock-seconds)。
+        # 非 instabox 环境留空即关闭。
+        control-lock-file: ${CLOUDBOX_CONTROL_LOCK:}
+        control-lock-seconds: 30
+        screenshot-timeout-ms: 15000
+
+logging:
+  level:
+    root: info
+    com.ruoyi.cloudbox: info
+    io.modelcontextprotocol: warn

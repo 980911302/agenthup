@@ -1,0 +1,167 @@
+# cloudbox-server —— 云电脑节点的独立 MCP server
+
+把「操作浏览器」和「操作桌面」做成可通过 streamable HTTP 消费的工具集,让 agent 在**云端的
+Chromium / 桌面上**干活,而不是占用用户自己的浏览器。主应用作为 MCP client 消费,
+工具名统一 `vm` 前缀。
+
+## 为什么是 MCP,不是另造一套 REST
+
+仓库里已经有同构的先例:`ai/tool-mcp-server`。主应用侧只要在 `ai_mcp_server` 插一行,
+`DynamicMcpService.connectAll` 就会建会话、同步 `ai_tool`、进 `ToolCallbackRegistry`——
+云电脑不需要任何核心改动。REST 只有在「agent 不在平台里跑」时才需要。
+
+## 与 tool-mcp-server 的分工(重要)
+
+| | tool-mcp-server | cloudbox-server |
+|---|---|---|
+| 工具 | `bash` / `read` / `write` / `edit` / `grep` / `find` / `ls` / `captureScreenshot` | `vm*` 浏览器 8 + 桌面 4 |
+| 工作区端点 | `/ws/*`(tree/file/download/upload…) | 无,复用上面那套 |
+| 默认端口 | 8090 | **8091** |
+
+两个进程部署在**同一台云主机**、指向**同一个** `ruoyi.ai.tool.workspace-root`:
+
+- 截图产物落在同一会话的 `outputs/`,工作区抽屉(经 tool-mcp-server 的 `/ws`)直接可见,
+  前端零改动;
+- 工具名不重叠,不会在 `ai_tool.tool_code` 上把插件的渠道工具顶掉。
+
+## 工具清单
+
+### 浏览器(CDP,8 个)
+
+| 工具 | 说明 |
+|---|---|
+| `vmNavigate` | 打开网址,等 `loadEventFired`(超时不直接判失败,返回 `loaded=false`) |
+| `vmClick` | 优先 selector(滚到视口中央 + 真实鼠标事件),退化为 x/y |
+| `vmFill` | 聚焦 + 清空 + `Input.insertText`(触发 input/change,受控组件才认) |
+| `vmReadPage` | 整页/元素文本,或 `outerHTML`;超长保留头尾 |
+| `vmScreenshot` | 截图写 `outputs/`,支持整页 |
+| `vmScroll` | 滚轮,返回新位置 |
+| `vmKey` | Enter/Tab/Escape/方向键/单字符/`Control+a` 组合 |
+| `vmWaitFor` | 等元素 visible / present / gone |
+
+### 桌面(xdotool + scrot,4 个)
+
+| 工具 | 说明 |
+|---|---|
+| `vmDesktopScreenshot` | 整屏截图写 `outputs/` |
+| `vmDesktopClick` | 屏幕坐标点击 |
+| `vmDesktopType` | 键盘输入(仅 ASCII,xdotool 对中文会丢字) |
+| `vmDesktopKey` | 原生快捷键,如 `alt+Tab` |
+
+## 为什么全部带 `vm` 前缀
+
+浏览器插件已经把 `click` / `navigate` / `readPage` / `scroll` / `pressKey` / `waitFor` /
+`fillInput` / `screenshotTab` 注册为**渠道工具**。`ai_tool.tool_code` 是唯一键、
+Registry 是 last-write-wins —— 同名会静默互相覆盖,线上表现是「模型调 click,
+打到了另一套执行体」。`GuiToolBeansTest#noToolNameCollidesWithExtensionChannelTools`
+把这条焊死了,加新工具时别再犯。
+
+## 前置:让 Chromium 带调试端口起来
+
+cloudbox 不自带浏览器,它连一个已经开好的 CDP 端点。注意 Debian 的
+`/usr/bin/chromium` 是个 **shell 启动器**,会把 `--remote-debugging-port` 吞掉
+(`DevToolsActivePort` 根本不生成)—— 必须直接调真实二进制:
+
+```bash
+#!/bin/bash
+export DISPLAY=:1
+exec /usr/lib/chromium/chromium \
+  --remote-debugging-port=9222 \
+  --remote-allow-origins=* \
+  --no-first-run --no-default-browser-check --disable-gpu \
+  --user-data-dir=/data/workspace/.chrome-cdp \
+  --window-size=1280,800 about:blank
+```
+
+验证:`curl -s http://127.0.0.1:9222/json/version` 要能拿到 `webSocketDebuggerUrl`。
+
+## 构建 / 启动
+
+```bash
+# 必须带 -am:依赖 ruoyi-system 源码
+mvn package -pl ai/cloudbox-server -am -DskipTests
+
+java -jar ai/cloudbox-server/target/cloudbox-server.jar
+
+# 开发态
+mvn -pl ai/cloudbox-server spring-boot:run
+```
+
+端口默认 **8091**,端点 **/mcp**(streamable HTTP:initialize/消息统一 POST 到该路径,
+另用 GET 建 SSE 流)。
+
+## 配置
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `server.port` | 8091 | 监听端口 |
+| `ruoyi.ai.cloudbox.server.endpoint` | `/mcp` | MCP 端点 |
+| `ruoyi.ai.cloudbox.server.max-concurrency` | 1 | GUI 操作并发上限,**默认串行** |
+| `ruoyi.ai.cloudbox.server.request-timeout-seconds` | 120 | 服务端单次调用超时 |
+| `ruoyi.ai.cloudbox.server.workspace-key` | `_shared` | 无 `_workspaceKey` 时的回退键 |
+| `ruoyi.ai.cloudbox.browser.cdp-url` | `http://127.0.0.1:9222` | CDP HTTP 端点 |
+| `ruoyi.ai.cloudbox.browser.navigate-timeout-ms` | 25000 | 导航等 load 的上限 |
+| `ruoyi.ai.cloudbox.browser.viewport-width/height` | 1280/800 | 固定视口,保证坐标可复现 |
+| `ruoyi.ai.cloudbox.browser.read-max-chars` | 20000 | `vmReadPage` 截断 |
+| `ruoyi.ai.cloudbox.desktop.enabled` | true | 无 X11 的节点关掉 |
+| `ruoyi.ai.cloudbox.desktop.display` | `:1` | 只给 xdotool/scrot 用 |
+| `ruoyi.ai.cloudbox.desktop.control-lock-file` | 空 | 人接管期间拒绝 agent 输入 |
+| `ruoyi.ai.tool.workspace-root` | `./agent-java/ai/workspace` | 必须与 tool-mcp-server 一致 |
+
+## 超时矩阵(集成时最重要)
+
+| 边界 | 值 | 谁控制 | 后果 |
+|---|---|---|---|
+| 导航等 load | 25s | `browser.navigate-timeout-ms` | 超时返回 `loaded=false`,**不判失败** |
+| 单次动作 | 15s | `browser.action-timeout-ms` | CDP 往返超时,报明确原因 |
+| `vmWaitFor` | 默认 10s | 工具参数 `timeoutMs` | 超时报「未达到 X 状态」 |
+| 服务端单次调用 | 120s | `server.request-timeout-seconds` | 服务端自己掐断 |
+| **主应用 MCP client** | **60s(SDK 默认)** | `ruoyi.ai.tool.mcp-request-timeout-ms` | **小于工具耗时时先在主应用侧被掐断** |
+
+> ⚠️ 导航 25s 是刻意压在 60s 之下的。若把 `navigate-timeout-ms` 调到 60s 以上,
+> 必须同步把 `ai_mcp_server` 对应行的 `mcp-request-timeout-ms` 提到更大值,
+> 否则模型只会看到「调用超时」,拿不到「页面已加载到哪一步」的上下文。
+
+## 桌面控制锁(可选)
+
+`desktop.control-lock-file` 指向一个文本文件,内容形如 `human OWNER <epoch秒>`。
+文件新鲜(≤ `control-lock-seconds`,默认 30s)时说明有人正在操作桌面,
+`vmDesktop*` 一律拒绝并给出中文原因;人离开后自动恢复。
+
+语义与 instabox 的 `instabox-computer-use-proxy` 同源,但本模块**不依赖 instabox** ——
+其他环境留空即关闭。
+
+## 接入主应用
+
+```bash
+# 1. 建库行
+mysql ... < sql/patches/ai_cloudbox_server_demo.sql
+
+# 2. 重启主应用(或等 30s 的装配缓存刷新),ai_tool 里应出现 12 个 vm* 工具
+#    tool_type=2(MCP),mcp_server_id 指向上面那行
+```
+
+云电脑工具名与本地/插件工具**不冲突**,所以 `ruoyi.ai.tool.exec-tools-mode` 保持
+`local` 即可,不需要像 tool-mcp-server 那样切 `mcp`。
+
+## 自测
+
+```bash
+mvn test -pl ai/cloudbox-server -am -Dtest='BrowserToolsTest,GuiToolBeansTest' \
+  -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+- `BrowserToolsTest`:8 个工具名 + schema 合法 + 与插件名不冲突 + 截断/按键解析。
+- `GuiToolBeansTest`:桌面组开关、12/8 个装配、命名无冲突。
+
+## 已知限制(v1)
+
+- **单页面单会话**:整个进程共用一张页面。要并发必须先做多 context 隔离,
+  不是把 `max-concurrency` 调大。
+- **截图像素不回传**:只返回工作区路径。要让模型真正「看见」,需走附件通道
+  (与 `captureScreenshot` 的现状一致)。
+- **`vmDesktopType` 只支持 ASCII**:`xdotool type` 依赖键盘布局,中文/emoji 会静默丢字。
+  这类内容请走 `vmFill`(CDP 的 `insertText` 没有这个问题)。
+- **没有地址栏/下载管理**:文件下载落在 Chromium 的默认下载目录,不在工作区。
+  需要落盘请在页面里用 JS 取内容再 `write`。
+- **无鉴权**:与 tool-mcp-server 一致,靠 ZeroTier 隔离。**不要**把 8091 发布到公网。
