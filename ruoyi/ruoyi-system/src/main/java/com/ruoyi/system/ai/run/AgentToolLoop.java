@@ -1,5 +1,6 @@
 package com.ruoyi.system.ai.run;
 
+import java.io.EOFException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -10,6 +11,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -51,7 +53,10 @@ import com.ruoyi.system.ai.sse.ChatEventJson;
 import com.ruoyi.system.ai.trace.TraceSpanRecorder;
 import com.ruoyi.system.domain.AiTraceSpan;
 import io.micrometer.observation.ObservationRegistry;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
+import reactor.util.retry.Retry;
 import reactor.util.context.Context;
 import reactor.util.context.ContextView;
 import reactor.core.scheduler.Schedulers;
@@ -108,6 +113,14 @@ public class AgentToolLoop
      */
     @Value("${ai.chat.run.llm-idle-timeout-seconds:300}")
     private long llmIdleTimeoutSeconds;
+
+    /**
+     * 模型流在「首包之前」被上游断开(EOF / connection reset)时的重试次数。
+     * <p>只重试还没吐出任何 chunk 的流:一旦有内容或 tool_call 落地,再重发会重复,
+     * 宁可直接失败。1 次即可覆盖 api.cline.bot 这类 HTTP/2 长连接被回收的瞬时抖动。
+     */
+    @Value("${ai.chat.run.llm-retry-count:1}")
+    private int llmRetryCount;
 
     /**
      * 串行工具批次整体超时秒数:超时为本批所有 toolCall 合成错误 ToolResponse,
@@ -186,7 +199,7 @@ public class AgentToolLoop
         // 与 SubAgentToolCallback 的整流超时是两个口径:这里防上游半开连接的静默,
         // 那里防含工具静默在内的总时长。复用 ToolBudgetExceededException 是为了让
         // 子 agent 路径走 SubAgentToolCallback 既有 catch 降级为部分结果,而非炸掉父 run。
-        Flux<ChatResponse> source = chatModel.stream(prompt);
+        Flux<ChatResponse> source = streamWithRetry(chatModel, prompt, ownerAgentCode);
         if (llmIdleTimeoutSeconds > 0)
         {
             source = source.timeout(Duration.ofSeconds(llmIdleTimeoutSeconds),
@@ -632,6 +645,58 @@ public class AgentToolLoop
                 .conversationHistory(history)
                 .returnDirect(false)
                 .build();
+    }
+
+    /**
+     * 首包前断流的有限重试。用 {@link Flux#defer} 保证每次重订阅都重新发请求,
+     * {@code emitted} 一旦置真就不再重试 —— 部分内容已经吐给前端时重发会造成重复文本。
+     */
+    private Flux<ChatResponse> streamWithRetry(ChatModel chatModel, Prompt prompt, String ownerAgentCode)
+    {
+        if (llmRetryCount <= 0)
+        {
+            return chatModel.stream(prompt);
+        }
+        AtomicBoolean emitted = new AtomicBoolean(false);
+        Flux<ChatResponse> attempt = Flux.defer(() -> {
+            emitted.set(false);
+            return chatModel.stream(prompt);
+        }).doOnNext(chunk -> emitted.set(true));
+        return attempt.retryWhen(Retry.backoff(llmRetryCount, Duration.ofMillis(800))
+                .maxBackoff(Duration.ofSeconds(5))
+                .filter(error -> !emitted.get() && isTransientModelError(error))
+                .doBeforeRetry(signal -> log.warn(
+                        "模型流首包前中断,准备重试({}/{}): owner={} cause={}",
+                        signal.totalRetries() + 1, llmRetryCount, ownerAgentCode,
+                        signal.failure() == null ? "unknown" : signal.failure().toString()))
+                .onRetryExhaustedThrow((spec, signal) -> signal.failure()));
+    }
+
+    /** 连接级/上游 5xx 才算瞬时故障;4xx、预算/超时与业务异常不重试。 */
+    static boolean isTransientModelError(Throwable error)
+    {
+        Throwable current = error;
+        int guard = 0;
+        while (current != null && guard++ < 8)
+        {
+            if (current instanceof EOFException
+                    || current instanceof java.net.SocketException
+                    || current instanceof java.nio.channels.ClosedChannelException)
+            {
+                return true;
+            }
+            if (current instanceof WebClientResponseException response)
+            {
+                int status = response.getStatusCode().value();
+                return status == 429 || status == 502 || status == 503 || status == 504;
+            }
+            if (current instanceof WebClientRequestException)
+            {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private void onResponse(ChatResponse response, StringBuilder reply, StringBuilder reasoningBuf,
