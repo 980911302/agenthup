@@ -25,6 +25,7 @@ import com.ruoyi.system.ai.app.AiAppAssistantService;
 import com.ruoyi.system.ai.app.AiAppOpenResult;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.system.ai.app.AiAppPreviewService;
+import com.ruoyi.system.ai.app.AppWorkspaceService;
 import com.ruoyi.system.ai.appdata.AppDataProperties;
 import com.ruoyi.system.ai.appdata.AppDataService;
 import com.ruoyi.system.ai.appdata.AppDataToken;
@@ -103,6 +104,9 @@ public class AiAppServiceImpl implements IAiAppService
 
     @Autowired
     private WorkspaceScopeService workspaceScopeService;
+
+    @Autowired
+    private AppWorkspaceService appWorkspaceService;
 
     @Autowired
     private AiToolProperties aiToolProperties;
@@ -449,6 +453,14 @@ public class AiAppServiceImpl implements IAiAppService
     {
         try
         {
+            byte[] configBytes = appConfigBytes(app);
+            // 执行型工具在远端时,工作区在云电脑节点上:本地写进去的模板谁也看不见。
+            // 远端分支由 AppWorkspaceService 走 /ws/import + /ws/write 落到同一 key。
+            if (appWorkspaceService != null && appWorkspaceService.remoteEnabled())
+            {
+                appWorkspaceService.installTemplate(app, packageBytes, configBytes);
+                return;
+            }
             Path workspaceRoot = workspaceScopeService.resolveRoot(aiToolProperties, session.getSessionId(), true);
             Path appDir = WorkspaceSandbox.resolveSafe(workspaceRoot, APP_DIR);
             Files.createDirectories(appDir);
@@ -460,7 +472,7 @@ public class AiAppServiceImpl implements IAiAppService
             {
                 log.info("工作区已存在应用文件,跳过解包仅补写配置: appId={} dir={}", app.getAppId(), appDir);
             }
-            writeAppConfig(appDir, app);
+            Files.write(appDir.resolve(APP_CONFIG_FILE), configBytes);
         }
         catch (IOException e)
         {
@@ -497,8 +509,8 @@ public class AiAppServiceImpl implements IAiAppService
         }
     }
 
-    /** 写 agenthub.app.json:appId 供应用侧/宿主识别;apiBase 待数据接口开放后由平台改写。 */
-    private void writeAppConfig(Path appDir, AiApp app) throws IOException
+    /** 写 agenthub.app.json 的字节:appId 供应用侧/宿主识别;apiBase 待数据接口开放后由平台改写。 */
+    private byte[] appConfigBytes(AiApp app) throws IOException
     {
         Map<String, Object> config = new LinkedHashMap<>();
         config.put("appId", String.valueOf(app.getAppId()));
@@ -508,7 +520,7 @@ public class AiAppServiceImpl implements IAiAppService
         try
         {
             String json = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(config);
-            Files.writeString(appDir.resolve(APP_CONFIG_FILE), json + "\n", StandardCharsets.UTF_8);
+            return (json + "\n").getBytes(StandardCharsets.UTF_8);
         }
         catch (JsonProcessingException e)
         {

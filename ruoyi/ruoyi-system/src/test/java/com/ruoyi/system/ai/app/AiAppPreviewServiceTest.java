@@ -1,6 +1,7 @@
 package com.ruoyi.system.ai.app;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.alibaba.fastjson2.JSON;
 import com.ruoyi.common.exception.ServiceException;
@@ -109,6 +111,26 @@ class AiAppPreviewServiceTest
 
         ServiceException e = assertThrows(ServiceException.class, () -> service.resolve(TICKET, "index.html"));
         assertTrue(e.getMessage().contains("票据"), e.getMessage());
+    }
+
+    @Test
+    void resolveUsesRemoteWorkspaceBytesWhenConfigured() throws Exception
+    {
+        stubTicket(5L);
+        when(appMapper.selectAiAppById(5L)).thenReturn(app(5L, "s1", null));
+        AppWorkspaceService gateway = mock(AppWorkspaceService.class);
+        when(gateway.remoteEnabled()).thenReturn(true);
+        when(gateway.readPreview(any(), eq("index.html")))
+                .thenReturn(new AppWorkspaceService.PreviewFile("text/html; charset=utf-8",
+                        "<html>remote</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ReflectionTestUtils.setField(service, "appWorkspaceService", gateway);
+
+        AiAppPreviewService.PreviewFile file = service.resolve(TICKET, "index.html");
+
+        assertNull(file.path());
+        assertEquals("text/html; charset=utf-8", file.contentType());
+        assertEquals("<html>remote</html>", new String(file.body(), java.nio.charset.StandardCharsets.UTF_8));
+        verify(workspaceScopeService, never()).resolveRoot(any(), any(), anyBoolean());
     }
 
     @Test

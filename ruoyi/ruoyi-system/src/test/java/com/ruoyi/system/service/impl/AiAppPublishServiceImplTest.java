@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -26,10 +27,12 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.system.ai.app.AiAppPublishProperties;
 import com.ruoyi.system.ai.app.AppBuildDirResolver;
+import com.ruoyi.system.ai.app.AppWorkspaceService;
 import com.ruoyi.system.ai.appdata.AppDataService;
 import com.ruoyi.system.domain.AiApp;
 import com.ruoyi.system.domain.AiAppPublish;
@@ -139,6 +142,24 @@ class AiAppPublishServiceImplTest
         when(buildDirResolver.resolveBuildDir(any())).thenThrow(new ServiceException("应用还没有构建产物"));
         assertTrue(assertThrows(ServiceException.class,
                 () -> service.publish(APP_ID, USER_ID, "alice", "my-notes")).getMessage().contains("构建产物"));
+    }
+
+    @Test
+    void publishesFromRemoteStagedBuildDir(@TempDir Path staged) throws IOException
+    {
+        Files.writeString(staged.resolve("index.html"), "<html>remote</html>");
+        AppWorkspaceService gateway = mock(AppWorkspaceService.class);
+        when(gateway.remoteEnabled()).thenReturn(true);
+        when(gateway.stageBuildDir(any())).thenReturn(staged);
+        when(gateway.readVersionFile(any())).thenReturn(null);
+        ReflectionTestUtils.setField(service, "appWorkspaceService", gateway);
+
+        AiAppPublish record = service.publish(APP_ID, USER_ID, "alice", "my-notes");
+
+        assertEquals("SUCCEEDED", record.getStatus());
+        assertTrue(Files.isRegularFile(publishRoot.resolve("my-notes.zhanglinlin.top/index.html")));
+        verify(buildDirResolver, never()).resolveBuildDir(any());
+        verify(gateway).stageBuildDir(any());
     }
 
     // ==================== 落地 ====================

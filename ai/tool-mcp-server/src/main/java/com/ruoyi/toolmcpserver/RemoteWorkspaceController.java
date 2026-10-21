@@ -1,22 +1,29 @@
 package com.ruoyi.toolmcpserver;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -56,11 +63,37 @@ public class RemoteWorkspaceController
 
     /** 目录树;会话还没产生过文件返回空树,不落盘 */
     @GetMapping("/tree")
-    public AjaxResult tree(@RequestParam String workspaceKey) throws IOException
+    public AjaxResult tree(@RequestParam String workspaceKey,
+                           @RequestParam(required = false) String path,
+                           @RequestParam(required = false, defaultValue = "0") int maxDepth,
+                           @RequestParam(required = false, defaultValue = "0") int maxNodes,
+                           @RequestParam(required = false) String skip) throws IOException
     {
         Path root = WorkspaceSandbox.resolveRoot(props, workspaceKey, false);
-        WorkspaceTreeWalker.TreeResult result = WorkspaceTreeWalker.walk(root);
+        Path base = StringUtils.isEmpty(path) ? root : WorkspaceSandbox.resolveSafe(root, path);
+        WorkspaceTreeWalker.WalkOptions options = new WorkspaceTreeWalker.WalkOptions(
+                maxDepth > 0 ? Math.min(maxDepth, 12) : WorkspaceTreeWalker.MAX_DEPTH,
+                maxNodes > 0 ? Math.min(maxNodes, 5000) : WorkspaceTreeWalker.MAX_NODES,
+                parseSkip(skip));
+        WorkspaceTreeWalker.TreeResult result = WorkspaceTreeWalker.walk(base, options);
         return AjaxResult.success().put("truncated", result.truncated).put("nodes", result.nodes);
+    }
+
+    /** 单路径状态;不落盘。path 为空表示工作区根。 */
+    @GetMapping("/stat")
+    public AjaxResult stat(@RequestParam String workspaceKey,
+                           @RequestParam(required = false) String path) throws IOException
+    {
+        Path root = WorkspaceSandbox.resolveRoot(props, workspaceKey, false);
+        Path target = StringUtils.isEmpty(path) ? root : WorkspaceSandbox.resolveSafe(root, path);
+        boolean exists = Files.exists(target);
+        boolean dir = exists && Files.isDirectory(target);
+        // 与 tree/file 一样把字段拍平在顶层:主应用 RemoteWorkspaceService 直接读顶层键
+        return AjaxResult.success()
+                .put("exists", exists)
+                .put("dir", dir)
+                .put("size", dir || !exists ? 0L : Files.size(target))
+                .put("mtime", exists ? Files.getLastModifiedTime(target).toMillis() : 0L);
     }
 
     /** 文本预览(≤200KB,拒绝二进制) */
@@ -222,6 +255,120 @@ public class RemoteWorkspaceController
         }
         Files.createDirectories(root);
         return AjaxResult.success("工作区已清空");
+    }
+
+    /**
+     * 把 zip 解到指定相对目录(平台侧脚手架/模板安装用)。
+     *
+     * <p>与 {@link #upload} 的区别:upload 只允许落到 uploads/ 或 outputs/ 且不覆盖;
+     * 这里允许落到 {@code app/} 这类平台目录,并支持「已存在则跳过」——应用创建失败重试时
+     * 不能把智能体已经改过的文件覆盖回模板。
+     *
+     * <p>每个条目都过 {@link WorkspaceSandbox#resolveSafe},zip-slip、绝对路径、符号链接一律拒绝。
+     */
+    @PostMapping(value = "/import", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    public AjaxResult importZip(@RequestParam String workspaceKey,
+                                @RequestParam(required = false) String path,
+                                @RequestParam(required = false, defaultValue = "true") boolean skipExisting,
+                                @RequestBody byte[] content) throws IOException
+    {
+        if (content == null || content.length == 0)
+        {
+            throw new ServiceException("zip 内容为空");
+        }
+        if (content.length > MAX_IMPORT_BYTES)
+        {
+            throw new ServiceException("zip 超过 " + (MAX_IMPORT_BYTES / 1024 / 1024) + "MB 上限");
+        }
+        Path root = WorkspaceSandbox.resolveRoot(props, workspaceKey, true);
+        Path targetDir = StringUtils.isEmpty(path) ? root : WorkspaceSandbox.resolveSafe(root, path);
+        Files.createDirectories(targetDir);
+
+        int imported = 0;
+        int skipped = 0;
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(content), StandardCharsets.UTF_8))
+        {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null)
+            {
+                String name = entry.getName() == null ? "" : entry.getName().replace('\\', '/');
+                if (name.isBlank() || name.startsWith("__MACOSX/") || name.endsWith(".DS_Store"))
+                {
+                    continue;
+                }
+                Path target = WorkspaceSandbox.resolveSafe(targetDir, name);
+                if (name.endsWith("/"))
+                {
+                    Files.createDirectories(target);
+                    continue;
+                }
+                if (skipExisting && Files.exists(target))
+                {
+                    skipped++;
+                    continue;
+                }
+                Files.createDirectories(target.getParent());
+                Files.copy(zip, target, StandardCopyOption.REPLACE_EXISTING);
+                imported++;
+            }
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("imported", imported);
+        data.put("skipped", skipped);
+        return AjaxResult.success(data);
+    }
+
+    /**
+     * 写单个文件(平台写运行期配置/版本等小文件)。
+     *
+     * <p>只接受相对工作区的路径,父目录自动创建;覆盖是显式语义(与 upload 的「只新增」相反)。
+     */
+    @PostMapping(value = "/write", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    public AjaxResult write(@RequestParam String workspaceKey,
+                            @RequestParam String path,
+                            @RequestBody byte[] content) throws IOException
+    {
+        if (StringUtils.isEmpty(path))
+        {
+            throw new ServiceException("参数 path 不能为空");
+        }
+        if (content == null || content.length > MAX_WRITE_BYTES)
+        {
+            throw new ServiceException("文件超过 " + (MAX_WRITE_BYTES / 1024) + "KB 上限");
+        }
+        Path root = WorkspaceSandbox.resolveRoot(props, workspaceKey, true);
+        Path target = WorkspaceSandbox.resolveSafe(root, path);
+        if (Files.isDirectory(target))
+        {
+            throw new ServiceException("目标是目录,不能写入: " + path);
+        }
+        Files.createDirectories(target.getParent());
+        Files.write(target, content);
+        Map<String, Object> data = new HashMap<>();
+        data.put("path", path);
+        data.put("size", (long) content.length);
+        return AjaxResult.success(data);
+    }
+
+    private static final long MAX_IMPORT_BYTES = 50L * 1024 * 1024;
+    private static final long MAX_WRITE_BYTES = 5L * 1024 * 1024;
+
+    private static Set<String> parseSkip(String skip)
+    {
+        if (StringUtils.isEmpty(skip))
+        {
+            return Set.of();
+        }
+        Set<String> names = new LinkedHashSet<>();
+        for (String part : skip.split(","))
+        {
+            String name = part.trim();
+            if (!name.isEmpty())
+            {
+                names.add(name);
+            }
+        }
+        return names;
     }
 
     /** 用户上传进 uploads/，AI/渠道工具产物进 outputs/；同名自动加序号，只新增不覆盖。 */

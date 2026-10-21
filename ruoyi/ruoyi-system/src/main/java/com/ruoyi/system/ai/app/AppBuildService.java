@@ -70,6 +70,17 @@ public class AppBuildService
     @Value("${ruoyi.ai.app.build-timeout-seconds:180}")
     private long buildTimeoutSeconds = 180L;
 
+    /** 远端工作区适配;单测直接构造时为 null,走本地执行。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AppWorkspaceService appWorkspaceService;
+
+    /** 按 tool_code 取远端 bash(exec-tools-mode=mcp 时由 DynamicMcpService 注册)。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ruoyi.system.tool.ToolCallbackRegistry toolCallbackRegistry;
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper ARGS_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
     public AppBuildService(AppBuildDirResolver buildDirResolver, AiToolProperties aiToolProperties)
     {
         this.buildDirResolver = buildDirResolver;
@@ -84,6 +95,10 @@ public class AppBuildService
      */
     public Map<String, Object> build(AiApp app)
     {
+        if (appWorkspaceService != null && appWorkspaceService.remoteEnabled())
+        {
+            return buildRemote(app);
+        }
         Path appDir = buildDirResolver.resolveAppDir(app);
         if (!Files.isDirectory(appDir))
         {
@@ -156,6 +171,87 @@ public class AppBuildService
             log.warn("应用构建启动失败 appId={}: {}", app.getAppId(), e.getMessage());
             throw new ServiceException("构建启动失败: " + e.getMessage());
         }
+    }
+
+    /**
+     * 远端构建:通过已注册的 MCP bash 在节点工作区执行 {@code sh check.sh build}。
+     *
+     * <p>为什么不新开 /ws/exec:bash 本来就是已授权的工具通道,复用它可以获得同一套
+     * 工作区 key 绑定、超时与进程树清理;多一个 HTTP 执行端点等于多一份 RCE 面。
+     */
+    private Map<String, Object> buildRemote(AiApp app)
+    {
+        if (!appWorkspaceService.appDirectoryExists(app))
+        {
+            throw new ServiceException("应用还没有源码目录:让搭建智能体先在工作区生成 app/ 再试");
+        }
+        if (!appWorkspaceService.fileExists(app, CHECK_SCRIPT))
+        {
+            throw new ServiceException("应用缺少 " + CHECK_SCRIPT
+                    + "(平台自检脚本):让搭建智能体按模版补回来再试");
+        }
+        if (toolCallbackRegistry == null)
+        {
+            throw new ServiceException("远端构建不可用:主应用未装配工具注册表");
+        }
+        var callback = toolCallbackRegistry.get("bash");
+        if (callback == null)
+        {
+            throw new ServiceException("远端构建不可用:bash 工具未同步(检查 tool-mcp-server 连接)");
+        }
+
+        String args;
+        try
+        {
+            args = ARGS_MAPPER.writeValueAsString(java.util.Map.of(
+                    "command", "cd " + AppWorkspaceService.APP_DIR + " && sh " + CHECK_SCRIPT + " build",
+                    "timeout", buildTimeoutSeconds,
+                    "_workspaceKey", appWorkspaceService.workspaceKey(app)));
+        }
+        catch (com.fasterxml.jackson.core.JsonProcessingException e)
+        {
+            throw new ServiceException("远端构建参数序列化失败: " + e.getMessage());
+        }
+
+        long startMs = System.currentTimeMillis();
+        String output;
+        try
+        {
+            output = callback.call(args);
+        }
+        catch (RuntimeException e)
+        {
+            long cost = System.currentTimeMillis() - startMs;
+            String message = e.getMessage() == null ? "未知错误" : e.getMessage();
+            log.warn("远端构建调用失败 appId={}: {}", app.getAppId(), message);
+            // MCP 的 isError=true 会被 Spring AI 包装成 ToolExecutionException,
+            // 但异常消息里仍带着 ShellTool 的原始输出;能解析出退出码就把日志交还给前端
+            Integer exit = parseExitCode(message);
+            if (exit != null)
+            {
+                return result(false, exit, message.contains("Command timed out"), cost, tail(message));
+            }
+            return result(false, -1, false, cost, "远端构建调用失败: " + message);
+        }
+        long cost = System.currentTimeMillis() - startMs;
+        Integer exit = parseExitCode(output);
+        boolean timedOut = output != null && output.contains("Command timed out");
+        boolean success = exit != null && exit == 0;
+        log.info("远端应用构建完成 appId={} exit={} 耗时={}ms", app.getAppId(),
+                exit == null ? -1 : exit, cost);
+        return result(success, exit == null ? -1 : exit, timedOut, cost, tail(output));
+    }
+
+    /** 从 ShellTool 的固定输出头 {@code Command exited with code N.} 里取退出码。 */
+    static Integer parseExitCode(String output)
+    {
+        if (output == null)
+        {
+            return null;
+        }
+        java.util.regex.Matcher matcher =
+                java.util.regex.Pattern.compile("Command exited with code (-?\\d+)\\.").matcher(output);
+        return matcher.find() ? Integer.valueOf(matcher.group(1)) : null;
     }
 
     private static Map<String, Object> result(boolean success, int exitCode, boolean timedOut,

@@ -44,4 +44,23 @@ class WorkspaceTreeWalkerTest
         assertEquals("uploads/input.txt", uploads.children.get(0).path);
         assertEquals("outputs/report.txt", outputs.children.get(0).path);
     }
+
+    @Test
+    void optionsSkipNoiseDirsAndRelaxDepthForAppSourceTree() throws Exception
+    {
+        Files.createDirectories(tmp.resolve("src/pages"));
+        Files.createDirectories(tmp.resolve("node_modules/pkg"));
+        Files.writeString(tmp.resolve("src/pages/Index.tsx"), "x");
+        Files.writeString(tmp.resolve("node_modules/pkg/index.js"), "x");
+
+        // 默认 5 层够不到 src/pages/Index.tsx 之外的东西;这里同时验证 skip 生效
+        WorkspaceTreeWalker.TreeResult tree = WorkspaceTreeWalker.walk(tmp,
+                new WorkspaceTreeWalker.WalkOptions(8, 800, java.util.Set.of("node_modules")));
+
+        WorkspaceTreeWalker.Node src = tree.nodes.stream()
+                .filter(n -> "src".equals(n.path)).findFirst().orElseThrow();
+        assertEquals("src/pages/Index.tsx", src.children.get(0).children.get(0).path);
+        assertEquals(false, tree.nodes.stream().anyMatch(n -> "node_modules".equals(n.path)));
+        assertEquals(false, tree.truncated);
+    }
 }

@@ -379,7 +379,12 @@ public class AiAppController extends BaseController
         response.setContentType(file.contentType());
         // 页面桥:只注 HTML,注入后长度变了,不能再报文件原大小
         boolean inject = AppPageBridge.isHtml(file.contentType());
-        byte[] body = inject ? AppPageBridge.injectHtml(Files.readAllBytes(file.path())) : null;
+        byte[] memory = file.body();
+        byte[] body = null;
+        if (inject)
+        {
+            body = AppPageBridge.injectHtml(memory != null ? memory : Files.readAllBytes(file.path()));
+        }
         response.setContentLengthLong(inject ? body.length : file.sizeBytes());
         response.setHeader("Cache-Control", "no-cache");
         response.setHeader("Access-Control-Allow-Origin", "*");
@@ -390,6 +395,11 @@ public class AiAppController extends BaseController
         if (inject)
         {
             response.getOutputStream().write(body);
+        }
+        else if (memory != null)
+        {
+            // 远端模式:文件字节已经由 /ws/download 取回,直接写响应
+            response.getOutputStream().write(memory);
         }
         else
         {

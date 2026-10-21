@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -55,6 +56,38 @@ public class RemoteWorkspaceService
     public Map<String, Object> tree(String workspaceKey)
     {
         return getJson("/ws/tree", workspaceKey, null);
+    }
+
+    /**
+     * GET /ws/tree,可指定起点目录、深度、节点预算与要跳过的目录名。
+     * 应用源码浏览需要比抽屉更深的树,且必须跳过 node_modules/dist。
+     */
+    public Map<String, Object> tree(String workspaceKey, String path, int maxDepth, int maxNodes, String skip)
+    {
+        StringBuilder url = new StringBuilder(base()).append("/ws/tree?workspaceKey=").append(enc(workspaceKey));
+        if (path != null && !path.isBlank())
+        {
+            url.append("&path=").append(enc(path));
+        }
+        if (maxDepth > 0)
+        {
+            url.append("&maxDepth=").append(maxDepth);
+        }
+        if (maxNodes > 0)
+        {
+            url.append("&maxNodes=").append(maxNodes);
+        }
+        if (skip != null && !skip.isBlank())
+        {
+            url.append("&skip=").append(enc(skip));
+        }
+        return parse(get(url.toString()));
+    }
+
+    /** GET /ws/stat -> {exists, dir, size, mtime};path 为空表示工作区根。 */
+    public Map<String, Object> stat(String workspaceKey, String path)
+    {
+        return getJson("/ws/stat", workspaceKey, path);
     }
 
     /** GET /ws/file -> AjaxResult 形状 {found,path,size,tooLarge,binary,content} 拍平在顶层 */
@@ -119,7 +152,47 @@ public class RemoteWorkspaceService
         return (Map<String, Object>) res.getOrDefault("data", Map.of());
     }
 
+    /**
+     * POST /ws/import:把 zip 解到指定相对目录(应用脚手架安装用)。
+     * skipExisting=true 时已存在的文件保留,重试不会覆盖智能体改过的内容。
+     */
+    public Map<String, Object> importZip(String workspaceKey, String path, byte[] zip, boolean skipExisting)
+    {
+        StringBuilder url = new StringBuilder(base()).append("/ws/import?workspaceKey=").append(enc(workspaceKey));
+        if (path != null && !path.isBlank())
+        {
+            url.append("&path=").append(enc(path));
+        }
+        url.append("&skipExisting=").append(skipExisting);
+        HttpResponse<byte[]> resp = send(HttpRequest.newBuilder(URI.create(url.toString()))
+                        .timeout(Duration.ofSeconds(120))
+                        .header("Content-Type", MediaType.APPLICATION_OCTET_STREAM_VALUE)
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(zip)),
+                null);
+        return parse(resp);
+    }
+
+    /** POST /ws/write:覆盖写单个文件(平台写运行期配置/版本这类小文件)。 */
+    public Map<String, Object> write(String workspaceKey, String path, byte[] content)
+    {
+        StringBuilder url = new StringBuilder(base()).append("/ws/write?workspaceKey=").append(enc(workspaceKey))
+                .append("&path=").append(enc(path));
+        HttpResponse<byte[]> resp = send(HttpRequest.newBuilder(URI.create(url.toString()))
+                        .timeout(Duration.ofSeconds(30))
+                        .header("Content-Type", MediaType.APPLICATION_OCTET_STREAM_VALUE)
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(content)),
+                null);
+        return parse(resp);
+    }
+
     // ==================== 内部 ====================
+
+    private HttpResponse<byte[]> get(String url)
+    {
+        return send(HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(60))
+                .GET(), null);
+    }
 
     private Map<String, Object> getJson(String endpoint, String workspaceKey, String path)
     {

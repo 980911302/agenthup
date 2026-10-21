@@ -63,9 +63,12 @@ public class AppFileService
 
     private final AppBuildDirResolver buildDirResolver;
 
-    public AppFileService(AppBuildDirResolver buildDirResolver)
+    private final AppWorkspaceService appWorkspaceService;
+
+    public AppFileService(AppBuildDirResolver buildDirResolver, AppWorkspaceService appWorkspaceService)
     {
         this.buildDirResolver = buildDirResolver;
+        this.appWorkspaceService = appWorkspaceService;
     }
 
     /**
@@ -75,6 +78,15 @@ public class AppFileService
      */
     public Map<String, Object> tree(AiApp app)
     {
+        if (appWorkspaceService != null && appWorkspaceService.remoteEnabled())
+        {
+            AppWorkspaceService.SourceTree remote = appWorkspaceService.tree(app);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("root", "app");
+            data.put("entries", remote.entries());
+            data.put("truncated", remote.truncated());
+            return data;
+        }
         Path appDir = buildDirResolver.resolveAppDir(app);
         if (!Files.isDirectory(appDir))
         {
@@ -146,6 +158,10 @@ public class AppFileService
      */
     public Map<String, Object> read(AiApp app, String relative)
     {
+        if (appWorkspaceService != null && appWorkspaceService.remoteEnabled())
+        {
+            return readRemote(app, relative);
+        }
         Path appDir = buildDirResolver.resolveAppDir(app);
         Path target;
         try
@@ -198,6 +214,21 @@ public class AppFileService
         {
             throw new ServiceException("文件读取失败: " + e.getMessage());
         }
+        return data;
+    }
+
+    /** 远端分支:文本判定与截断规则和本地一致,正文经 /ws/download 取回。 */
+    private Map<String, Object> readRemote(AiApp app, String relative)
+    {
+        boolean text = isText(relative);
+        AppWorkspaceService.SourceFile file =
+                appWorkspaceService.readSource(app, relative, text, MAX_TEXT_BYTES);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("path", relative);
+        data.put("size", file.size());
+        data.put("binary", file.binary());
+        data.put("truncated", file.truncated());
+        data.put("text", file.text());
         return data;
     }
 

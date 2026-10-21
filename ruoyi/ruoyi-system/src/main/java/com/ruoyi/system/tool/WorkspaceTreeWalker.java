@@ -84,17 +84,51 @@ public final class WorkspaceTreeWalker
     }
 
     /**
+     * 遍历参数。默认值与抽屉一致;应用源码浏览这类需要更深/更多节点的调用方
+     * 可以自行放宽,并把 node_modules、dist 这类噪音目录排除掉。
+     */
+    public static final class WalkOptions
+    {
+        /** 最大递归深度(根的第一层子项为 1) */
+        public int maxDepth = MAX_DEPTH;
+
+        /** 最大节点数 */
+        public int maxNodes = MAX_NODES;
+
+        /** 遇到这些目录名时整棵跳过(按文件名精确匹配) */
+        public java.util.Set<String> skipDirs = java.util.Set.of();
+
+        public WalkOptions()
+        {
+        }
+
+        public WalkOptions(int maxDepth, int maxNodes, java.util.Set<String> skipDirs)
+        {
+            this.maxDepth = maxDepth > 0 ? maxDepth : MAX_DEPTH;
+            this.maxNodes = maxNodes > 0 ? maxNodes : MAX_NODES;
+            this.skipDirs = skipDirs == null ? java.util.Set.of() : skipDirs;
+        }
+    }
+
+    /**
      * 目录树。目录不存在(会话还没产生过文件)时返回空结果,不落盘。
      */
     public static TreeResult walk(Path root) throws IOException
+    {
+        return walk(root, new WalkOptions());
+    }
+
+    /** 带遍历参数的目录树;root 本身不占节点预算,路径均相对 root。 */
+    public static TreeResult walk(Path root, WalkOptions options) throws IOException
     {
         TreeResult result = new TreeResult();
         if (!Files.isDirectory(root))
         {
             return result;
         }
-        int[] budget = {MAX_NODES};
-        result.nodes = listChildren(root, root, 1, budget);
+        WalkOptions opts = options == null ? new WalkOptions() : options;
+        int[] budget = {opts.maxNodes};
+        result.nodes = listChildren(root, root, 1, budget, opts);
         result.truncated = budget[0] <= 0;
         return result;
     }
@@ -103,10 +137,11 @@ public final class WorkspaceTreeWalker
      * 递归列目录。目录在前、同类按名称排序;超出深度或节点预算即停止。
      * <p>从 {@code AiChatWorkspaceController.listChildren} 原样迁入。
      */
-    private static List<Node> listChildren(Path root, Path dir, int depth, int[] budget) throws IOException
+    private static List<Node> listChildren(Path root, Path dir, int depth, int[] budget,
+                                           WalkOptions options) throws IOException
     {
         List<Node> list = new ArrayList<>();
-        if (depth > MAX_DEPTH || budget[0] <= 0 || !Files.isDirectory(dir))
+        if (depth > options.maxDepth || budget[0] <= 0 || !Files.isDirectory(dir))
         {
             return list;
         }
@@ -129,10 +164,15 @@ public final class WorkspaceTreeWalker
             {
                 continue;
             }
-            budget[0]--;
             boolean isDir = Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS);
+            String name = p.getFileName().toString();
+            if (isDir && options.skipDirs.contains(name))
+            {
+                continue;
+            }
+            budget[0]--;
             Node n = new Node();
-            n.name = p.getFileName().toString();
+            n.name = name;
             n.displayName = displayName(n.name, isDir, depth);
             n.path = root.relativize(p).toString().replace('\\', '/');
             n.type = isDir ? "dir" : "file";
@@ -140,7 +180,7 @@ public final class WorkspaceTreeWalker
             n.mtime = Files.getLastModifiedTime(p).toMillis();
             if (isDir)
             {
-                n.children = listChildren(root, p, depth + 1, budget);
+                n.children = listChildren(root, p, depth + 1, budget, options);
             }
             list.add(n);
         }

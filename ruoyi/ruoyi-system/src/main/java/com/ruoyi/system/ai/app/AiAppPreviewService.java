@@ -46,6 +46,10 @@ public class AiAppPreviewService
 
     private final AppBuildDirResolver appBuildDirResolver;
 
+    /** 远端工作区适配;单测直接构造时为 null,走本地路径。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AppWorkspaceService appWorkspaceService;
+
     public AiAppPreviewService(StringRedisTemplate redisTemplate, AiAppMapper aiAppMapper,
             AppBuildDirResolver appBuildDirResolver)
     {
@@ -54,8 +58,13 @@ public class AiAppPreviewService
         this.appBuildDirResolver = appBuildDirResolver;
     }
 
-    /** 解析结果:文件、内容类型与大小 */
-    public record PreviewFile(Path path, String contentType, long sizeBytes)
+    /**
+     * 解析结果:本地文件或远端字节二选一。
+     *
+     * @param path    本地模式下的文件路径;远端模式为 null
+     * @param body    远端模式下的完整字节;本地模式为 null
+     */
+    public record PreviewFile(Path path, byte[] body, String contentType, long sizeBytes)
     {
     }
 
@@ -86,6 +95,11 @@ public class AiAppPreviewService
         {
             throw new ServiceException("应用不存在");
         }
+        if (appWorkspaceService != null && appWorkspaceService.remoteEnabled())
+        {
+            AppWorkspaceService.PreviewFile remote = appWorkspaceService.readPreview(app, relativePath);
+            return new PreviewFile(null, remote.body(), remote.contentType(), remote.body().length);
+        }
         Path distRoot = appBuildDirResolver.resolveBuildDir(app);
         Path target;
         try
@@ -110,7 +124,7 @@ public class AiAppPreviewService
         }
         try
         {
-            return new PreviewFile(target, contentType(target), Files.size(target));
+            return new PreviewFile(target, null, contentType(target), Files.size(target));
         }
         catch (IOException e)
         {

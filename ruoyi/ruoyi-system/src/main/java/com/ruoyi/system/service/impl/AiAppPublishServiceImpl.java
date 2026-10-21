@@ -38,6 +38,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.system.ai.app.AiAppPublishProperties;
 import com.ruoyi.system.ai.app.AppBuildDirResolver;
+import com.ruoyi.system.ai.app.AppWorkspaceService;
 import com.ruoyi.system.ai.appdata.AppDataService;
 import com.ruoyi.system.ai.app.AppPublishDomains;
 import com.ruoyi.system.ai.app.StaticContentTypes;
@@ -101,6 +102,10 @@ public class AiAppPublishServiceImpl implements IAiAppPublishService
 
     private final AppDataService appDataService;
 
+    /** 远端工作区适配;单测直接构造时为 null,走本地路径。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AppWorkspaceService appWorkspaceService;
+
     public AiAppPublishServiceImpl(AiAppMapper aiAppMapper, AiAppPublishMapper aiAppPublishMapper,
             AiAppPublishProperties properties, AppBuildDirResolver appBuildDirResolver,
             AppDataService appDataService)
@@ -141,7 +146,10 @@ public class AiAppPublishServiceImpl implements IAiAppPublishService
                 log.warn("补建公网站点角色失败,公网站点将用不了数据: appId={} cause={}", appId, e.getMessage());
             }
 
-            Path buildDir = appBuildDirResolver.resolveBuildDir(app);
+            boolean remote = appWorkspaceService != null && appWorkspaceService.remoteEnabled();
+            // 远端模式:先把 app/dist 拉成临时目录,后面的整目录替换逻辑原样复用
+            Path staged = remote ? appWorkspaceService.stageBuildDir(app) : null;
+            Path buildDir = remote ? staged : appBuildDirResolver.resolveBuildDir(app);
             CopyStat stat;
             try
             {
@@ -153,6 +161,13 @@ public class AiAppPublishServiceImpl implements IAiAppPublishService
                 markFailed(existing, message, username);
                 log.error("应用发布失败: appId={} domain={}", appId, domain, e);
                 throw new ServiceException(message);
+            }
+            finally
+            {
+                if (staged != null)
+                {
+                    deleteRecursively(staged);
+                }
             }
 
             AiAppPublish record = saveSucceeded(app, existing, subdomain, domain, stat, username);
@@ -598,12 +613,22 @@ public class AiAppPublishServiceImpl implements IAiAppPublishService
     {
         try
         {
-            Path versionFile = appBuildDirResolver.resolveAppDir(app).resolve("version.json");
-            if (!Files.isRegularFile(versionFile))
+            String content;
+            if (appWorkspaceService != null && appWorkspaceService.remoteEnabled())
+            {
+                content = appWorkspaceService.readVersionFile(app);
+            }
+            else
+            {
+                Path versionFile = appBuildDirResolver.resolveAppDir(app).resolve("version.json");
+                content = Files.isRegularFile(versionFile)
+                        ? Files.readString(versionFile, StandardCharsets.UTF_8) : null;
+            }
+            if (content == null)
             {
                 return null;
             }
-            JSONObject json = JSON.parseObject(Files.readString(versionFile, StandardCharsets.UTF_8));
+            JSONObject json = JSON.parseObject(content);
             return json == null ? null : json.getString("version");
         }
         catch (IOException | RuntimeException e)

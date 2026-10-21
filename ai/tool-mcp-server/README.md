@@ -72,16 +72,20 @@ bind,读写落到 `{workspace-root}/{workspaceKey}` —— 与主应用工作区
 
 | 端点 | 说明 |
 |---|---|
-| `GET /ws/tree?workspaceKey=…` | 目录树 `{truncated, nodes}`(形状与主应用本地一致) |
+| `GET /ws/tree?workspaceKey=…&path=&maxDepth=&maxNodes=&skip=` | 目录树 `{truncated, nodes}`(形状与主应用本地一致;可选起点/深度/节点预算/跳过目录,应用源码树用) |
+| `GET /ws/stat?workspaceKey=…&path=…` | 单路径状态 `{exists, dir, size, mtime}` |
 | `GET /ws/file?workspaceKey=…&path=…` | 文本预览 ≤200KB |
 | `GET /ws/download?workspaceKey=…&path=…` | 原样下载 |
 | `GET /ws/download-zip?workspaceKey=…&path=…` | 目录打包(条数/字节上限,软链接跳过) |
 | `DELETE /ws/file` / `DELETE /ws/clear` | 删除单文件 / 清空工作区 |
 | `POST /ws/upload` | `source=user` 上传到 uploads/；`source=ai` 上传到 outputs/ |
+| `POST /ws/import?workspaceKey=…&path=app&skipExisting=true` | 原始 zip 解到指定相对目录(应用模板安装);已存在文件默认跳过 |
+| `POST /ws/write?workspaceKey=…&path=…` | 覆盖写单个文件(平台写 `agenthub.app.json`/`version.json` 这类小文件) |
 
 护栏与主应用同源:`WorkspaceSandbox` 校验 key 格式(SessionIds 正则)与路径穿越/符号链接,
 `WorkspaceTreeWalker` 出同一形状。主应用 `AiChatWorkspaceController` 在 mode=mcp 且配了
 `ruoyi.ai.tool.remote-workspace-base-url` 时自动走远端代理,前端工作区抽屉零改动。
+应用模块(创建解模板/源码浏览/预览/发布/重新构建)同样走这套端点,见 `docs/应用模块.md` §5.1。
 
 ## 已知限制(v1)
 
