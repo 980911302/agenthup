@@ -38,6 +38,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.system.ai.app.AiAppAssistantService;
 import com.ruoyi.system.ai.app.AiAppOpenResult;
 import com.ruoyi.system.ai.app.AiAppPreviewService;
+import com.ruoyi.system.ai.app.AppWorkspaceService;
 import com.ruoyi.system.ai.appdata.AppDataProperties;
 import com.ruoyi.system.ai.appdata.AppDataService;
 import com.ruoyi.system.ai.appdata.AppDataToken;
@@ -155,6 +156,22 @@ class AiAppServiceImplTest
         String config = Files.readString(appDir.resolve("agenthub.app.json"));
         assertTrue(config.contains("\"42\""), config);
         assertTrue(config.contains("react-app"), config);
+    }
+
+    @Test
+    void createsAppThroughRemoteWorkspaceWhenExecToolsAreRemote() throws Exception
+    {
+        stubDefaultTemplateAndPackage();
+        mockInsertAssignsId(42L);
+        AppWorkspaceService gateway = mock(AppWorkspaceService.class);
+        when(gateway.remoteEnabled()).thenReturn(true);
+        ReflectionTestUtils.setField(service, "appWorkspaceService", gateway);
+
+        service.resolveForSession(SESSION_ID, USER_ID, "alice", false);
+
+        verify(gateway).installTemplate(any(AiApp.class), any(byte[].class), any(byte[].class));
+        // 远端分支不能再往主应用本地磁盘写模板
+        verify(workspaceScopeService, never()).resolveRoot(any(), any(), anyBoolean());
     }
 
     @Test
