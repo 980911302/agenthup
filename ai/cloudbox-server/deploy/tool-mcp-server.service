@@ -1,0 +1,26 @@
+[Unit]
+# 内置执行型工具(bash / read / write / edit / grep / find / ls / captureScreenshot
+# + /ws 工作区端点)。与 cloudbox-server 部署在同一台云主机、共用 workspace-root。
+#
+# 主应用侧:ai_mcp_server 指向 http://<node>:8090/mcp,并把
+#   ruoyi.ai.tool.exec-tools-mode 设为 mcp
+# 让本地不再重复注册同名的 bash/文件工具(否则 tool_code 唯一键会互相覆盖)。
+Description=Builtin exec tools MCP server (bash / files / workspace)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+Group=user
+Environment=TOOL_SERVER_WORKSPACE_ROOT=/data/workspace
+Environment=HOME=/data/home
+ExecStart=/usr/bin/java -Xms128m -Xmx512m -jar /data/home/tool-mcp-server.jar
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+StandardOutput=append:/data/home/tool-mcp.log
+StandardError=append:/data/home/tool-mcp.log
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,26 @@
+[Unit]
+# 云电脑节点的浏览器:带 CDP 调试端口,供 cloudbox-server 操作。
+#
+# 注意两点(都踩过):
+#   1. 必须等 X display 就绪 —— 桌面可能比本服务晚起来,ExecStartPre 里轮询 socket,
+#      失败就让 Restart 继续重试,而不是永久 failed(StartLimitIntervalSec=0)。
+#   2. 必须直接调 /usr/lib/chromium/chromium 这个真实二进制。Debian 的
+#      /usr/bin/chromium 是个 shell 启动器,会把 --remote-debugging-port 吞掉,
+#      DevToolsActivePort 根本不生成,表现是「浏览器起了但连不上 CDP」。
+Description=Chromium with CDP endpoint for cloudbox (DISPLAY :1)
+After=cloudbox-server.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=user
+Environment=DISPLAY=:1
+Environment=HOME=/data/home
+ExecStartPre=/bin/bash -c "for i in $(seq 1 30); do [ -e /tmp/.X11-unix/X1 ] && exit 0; sleep 2; done; exit 1"
+ExecStart=/data/home/cloudbox/start-chrome.sh
+Restart=always
+RestartSec=5
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

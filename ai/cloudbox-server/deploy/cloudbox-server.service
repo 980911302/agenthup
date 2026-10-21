@@ -1,0 +1,28 @@
+[Unit]
+# 云电脑节点:MCP 工具服务(浏览器 8 + 桌面 4)
+#
+# 装在云主机上,与 tool-mcp-server 同机、同 workspace-root。
+# 主应用侧只需要一条 ai_mcp_server 记录指向 http://<node>:8091/mcp。
+Description=Cloudbox MCP server (browser + desktop tools for agents)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+Group=user
+Environment=CLOUDBOX_WORKSPACE_ROOT=/data/workspace
+Environment=CLOUDBOX_CDP_URL=http://127.0.0.1:9222
+Environment=CLOUDBOX_DISPLAY=:1
+Environment=DISPLAY=:1
+Environment=HOME=/data/home
+ExecStart=/usr/bin/java -Xms128m -Xmx512m -jar /data/home/cloudbox-server.jar
+Restart=always
+RestartSec=3
+# 主应用默认 NOFILE 1024:开几十个浏览器页面/并发连接会撞 "too many open files"
+LimitNOFILE=65535
+StandardOutput=append:/data/home/cloudbox.log
+StandardError=append:/data/home/cloudbox.log
+
+[Install]
+WantedBy=multi-user.target

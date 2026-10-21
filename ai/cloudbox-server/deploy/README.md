@@ -1,0 +1,85 @@
+# 部署到云主机
+
+三个 systemd 单元 + 一个启动脚本 + 一段 nginx。装完之后,主应用只要在
+`ai_mcp_server` 里插两行就能用。
+
+## 组成
+
+| 文件 | 装到 | 作用 |
+|---|---|---|
+| `tool-mcp-server.service` | `/etc/systemd/system/` | 8090:bash / 文件 / 截图 + `/ws` 工作区端点 |
+| `cloudbox-server.service` | `/etc/systemd/system/` | 8091:`vm*` 浏览器与桌面工具 + `/live/*` 实时画面 |
+| `cloudbox-chromium.service` | `/etc/systemd/system/` | 9222:带 CDP 的 Chromium |
+| `start-chrome.sh` | `/data/home/cloudbox/` | Chromium 启动脚本(见下文的二进制坑) |
+| `nginx-cloudbox.conf` | 前端 nginx 的 server 块 | `/cloudbox/` 同源代理 |
+
+## 前置
+
+```bash
+sudo apt-get install -y openjdk-21-jre-headless chromium xvfb openbox \
+                        xdotool scrot x11-utils fonts-noto-cjk
+```
+
+- `fonts-noto-cjk` 不能省:缺中文字体时网页里所有中文都是方块,截图自检等于瞎看。
+- 桌面(`:1`)由 instabox / 宿主环境提供时不用装 xvfb;无桌面的纯 headless 节点
+  把 `ruoyi.ai.cloudbox.desktop.enabled` 设 false,浏览器工具照常可用。
+
+## 安装
+
+```bash
+# 1. 放 jar
+scp ai/tool-mcp-server/target/tool-mcp-server.jar   <node>:/data/home/
+scp ai/cloudbox-server/target/cloudbox-server.jar   <node>:/data/home/
+
+# 2. 放启动脚本
+ssh <node> 'mkdir -p /data/home/cloudbox'
+scp ai/cloudbox-server/deploy/start-chrome.sh <node>:/data/home/cloudbox/
+ssh <node> 'chmod +x /data/home/cloudbox/start-chrome.sh'
+
+# 3. 装单元并启动
+scp ai/cloudbox-server/deploy/*.service <node>:/tmp/
+ssh <node> 'sudo mv /tmp/*.service /etc/systemd/system/ && \
+            sudo systemctl daemon-reload && \
+            sudo systemctl enable --now tool-mcp-server cloudbox-server cloudbox-chromium'
+```
+
+## 验证
+
+```bash
+curl -s http://<node>:8090/mcp -o /dev/null -w '%{http_code}\n'   # 400 正常(无会话的裸 POST)
+curl -s http://<node>:8091/live/state                              # {"browser":{"online":true,...}}
+curl -s http://<node>:9222/json/version | head -3                  # 有 webSocketDebuggerUrl
+curl -s 'http://<node>:8090/ws/tree?workspaceKey=_shared'          # 工作区目录树
+```
+
+## 接到主应用
+
+`ai_mcp_server` 两条记录(完整 SQL 见 `sql/patches/ai_cloudbox_server_demo.sql`):
+
+| server_code | endpoint | 说明 |
+|---|---|---|
+| `cloudbox-server` | `http://<node>:8091/mcp` | `vm*` 12 个工具 |
+| `builtin-exec-server` | `http://<node>:8090/mcp` | bash / 文件 / 截图 |
+
+要让 agent 的 shell 也跑在这台机器上(而不是主应用容器里),再加三个配置:
+
+```yaml
+ruoyi.ai.tool.exec-tools-mode: mcp
+ruoyi.ai.tool.remote-workspace-base-url: http://<node>:8090
+ruoyi.ai.tool.mcp-request-timeout-ms: 600000   # ≥ 远端 bash 上限,否则长命令被 client 先掐断
+```
+
+> **踩过的坑**:`builtin-exec-server` 那行如果 `del_flag=2`(软删除),光把 `status`
+> 改成 0 也不会被选中 —— 启动日志里 `启用数量` 会少一个,而 `ai_tool` 里那 8 个工具
+> 仍是本地 `tool_type=1`。查的时候要连 `del_flag` 一起看。
+
+## 回滚
+
+```bash
+# 主应用侧改回本地执行
+ruoyi.ai.tool.exec-tools-mode: local
+ruoyi.ai.tool.remote-workspace-base-url: (留空)
+```
+
+注意:切到远端后,抽屉读的是节点上的 `/data/workspace/<sessionId>`,**旧会话的文件还在
+主应用本机**,切回来才看得见。

@@ -144,6 +144,42 @@ mysql ... < sql/patches/ai_cloudbox_server_demo.sql
 云电脑工具名与本地/插件工具**不冲突**,所以 `ruoyi.ai.tool.exec-tools-mode` 保持
 `local` 即可,不需要像 tool-mcp-server 那样切 `mcp`。
 
+## 实时画面与远程输入(`/live`,给 desktop 面板用)
+
+与 `/mcp` 并存,同一端口。**只给"人看/人操作"用,不进模型上下文** —— 模型要页面内容
+应该调 `vmReadPage`,而不是拿一张图。
+
+| 端点 | 说明 |
+|---|---|
+| `GET /live/state` | 浏览器是否在线、当前 URL/标题、视口与桌面分辨率 |
+| `GET /live/screen?source=browser\|desktop` | 一帧画面(JPEG/PNG,`no-store`) |
+| `POST /live/input` | 把人的一次操作转成云电脑上的输入 |
+
+`/live/input` 的 body:
+
+```json
+{"type":"click","x":100,"y":200,"button":"left","source":"browser"}
+{"type":"mousedown|mousemove|mouseup","x":..,"y":..,"buttons":1}
+{"type":"wheel","deltaY":240}
+{"type":"key","key":"Control+a"}
+{"type":"type","text":"要输入的文字"}
+```
+
+`source=desktop` 时走 xdotool(X11 原生界面),否则走 CDP。坐标一律按**视口像素**,
+由前端把 `<img>` 上的位置折算过来。
+
+> **`Unexpected token '<'` 是怎么回事**:前端请求 `/live/*` 却拿到了 `index.html`(SPA 回退)。
+> 说明 nginx 少了 `location /cloudbox/` 转发,见 `deploy/nginx-cloudbox.conf`。
+
+> **CDP 发送必须串行**:JDK 的 `WebSocket` 在上一帧没写完时再 `sendText` 会抛
+> `Send pending` 且不排队。面板轮询画面/状态与用户点击是并发的,不串行就会出现
+> "键盘鼠标时灵时不灵"。
+
+## 部署到云主机
+
+见 [`deploy/README.md`](deploy/README.md):三个 systemd 单元 + nginx 片段,
+以及"把 exec-tools-mode 切到 mcp"之后主应用该配哪三个键。
+
 ## 自测
 
 ```bash
