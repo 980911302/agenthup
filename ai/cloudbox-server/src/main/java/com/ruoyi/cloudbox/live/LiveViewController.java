@@ -46,13 +46,15 @@ public class LiveViewController
     private final BrowserSession browserSession;
     private final DesktopTools desktopTools;
     private final CloudboxProperties props;
+    private final LiveActivity activity;
 
     public LiveViewController(BrowserSession browserSession, DesktopTools desktopTools,
-                              CloudboxProperties props)
+                              CloudboxProperties props, LiveActivity activity)
     {
         this.browserSession = browserSession;
         this.desktopTools = desktopTools;
         this.props = props;
+        this.activity = activity;
     }
 
     /**
@@ -68,6 +70,19 @@ public class LiveViewController
         out.put("browser", describeBrowser());
         out.put("desktop", describeDesktop());
         return out;
+    }
+
+    /**
+     * agent 最近的动作(点击落点、按键、滚动、导航……),面板据此在画面上演动画。
+     *
+     * <p>纯内存读,不碰 CDP —— 面板每秒要问一两次,不能每次都去打一趟浏览器。
+     *
+     * @param after 面板手里最后一条的 seq;缺省表示首次打开,只回最新一条
+     */
+    @GetMapping("/activity")
+    public Map<String, Object> activity(@RequestParam(required = false, defaultValue = "-1") long after)
+    {
+        return activity.since(after);
     }
 
     /**

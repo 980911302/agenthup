@@ -10,6 +10,7 @@ import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.ruoyi.cloudbox.live.LiveActivity;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.system.tool.WorkspaceContext;
 import com.ruoyi.system.tool.WorkspaceSandbox;
@@ -48,15 +49,19 @@ public class McpCloudboxBootstrap
 
     private final CloudboxProperties props;
 
+    /** agent 动作流:面板据此在画面上画「光标移过去、按下去」,见 {@link LiveActivity} */
+    private final LiveActivity activity;
+
     /**
      * GUI 操作的并发闸。一张页面、一块屏幕,默认只放一个进来 ——
      * 并发调 navigate 与 click 只会互相踩,而不是更快。
      */
     private final java.util.concurrent.Semaphore gate;
 
-    public McpCloudboxBootstrap(CloudboxProperties props)
+    public McpCloudboxBootstrap(CloudboxProperties props, LiveActivity activity)
     {
         this.props = props;
+        this.activity = activity;
         this.gate = new java.util.concurrent.Semaphore(Math.max(1, props.getServer().getMaxConcurrency()));
     }
 
@@ -139,7 +144,14 @@ public class McpCloudboxBootstrap
         try
         {
             String input = toJson(args);
-            String text = withPermit(() -> callback.call(input));
+            String name = callback.getToolDefinition().name();
+            // 记在闸里面:拿不到许可的调用根本没执行,不能在面板上画成「agent 点了一下」
+            String text = withPermit(() -> {
+                activity.onToolStart(name, args);
+                String result = callback.call(input);
+                activity.onToolDone(name, args, result);
+                return result;
+            });
             return McpSchema.CallToolResult.builder()
                     .addTextContent(text)
                     .isError(Boolean.FALSE)

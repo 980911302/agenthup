@@ -11,6 +11,7 @@ import com.ruoyi.cloudbox.browser.BrowserSession;
 import com.ruoyi.cloudbox.browser.BrowserTools;
 import com.ruoyi.cloudbox.browser.CdpClient;
 import com.ruoyi.cloudbox.desktop.DesktopTools;
+import com.ruoyi.cloudbox.live.LiveActivity;
 import com.ruoyi.system.tool.AiToolProperties;
 
 /**
@@ -49,6 +50,17 @@ public class GuiToolBeans
     public DesktopTools desktopTools(AiToolProperties aiToolProperties, CloudboxProperties props)
     {
         return new DesktopTools(aiToolProperties, props);
+    }
+
+    /**
+     * agent 动作流:MCP 边界写、面板的 {@code /live/activity} 读。
+     * 整个进程一份 —— 一张页面、一块屏幕,动作本来就只有一条时间线。
+     */
+    @Bean
+    public LiveActivity liveActivity(CloudboxProperties props)
+    {
+        return new LiveActivity(props.getBrowser().getViewportWidth(),
+                props.getBrowser().getViewportHeight());
     }
 
     @Bean

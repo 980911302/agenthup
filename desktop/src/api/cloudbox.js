@@ -24,6 +24,30 @@ export async function getCloudboxState() {
 }
 
 /**
+ * agent 最近的动作(点击落点、按键、滚动、导航…),面板据此在画面上演光标动画。
+ *
+ * 失败时抛出的 Error 带 `status`:404 说明云节点还是没有这个端点的旧版本,
+ * 面板据此降级成「只画人自己的点击」,而不是每秒报一次错。
+ *
+ * @param {number} [after] 已经演过的最后一条 seq;不传表示首次打开,只回最新一条
+ * @returns {Promise<{stream: string, seq: number, now: number, actions: object[]}>}
+ */
+export async function getCloudboxActivity(after) {
+  const query = after == null ? '' : `?after=${encodeURIComponent(after)}`
+  const res = await fetch(`${BASE}/live/activity${query}`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store'
+  })
+  if (!res.ok) {
+    const error = new Error(`动作流接口返回 HTTP ${res.status}`)
+    error.status = res.status
+    throw error
+  }
+  return res.json()
+}
+
+/**
  * 一张画面的地址。
  *
  * 返回 URL 而不是把图取成 blob:让 <img> 自己加载,GIF 式轮询只需换 src,

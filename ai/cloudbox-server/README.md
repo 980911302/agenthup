@@ -153,6 +153,7 @@ mysql ... < sql/patches/ai_cloudbox_server_demo.sql
 |---|---|
 | `GET /live/state` | 浏览器是否在线、当前 URL/标题、视口与桌面分辨率 |
 | `GET /live/screen?source=browser\|desktop` | 一帧画面(JPEG/PNG,`no-store`) |
+| `GET /live/activity?after=<seq>` | agent 最近的动作(落点/按键/滚动/导航…),面板据此画光标动画 |
 | `POST /live/input` | 把人的一次操作转成云电脑上的输入 |
 
 `/live/input` 的 body:
@@ -167,6 +168,20 @@ mysql ... < sql/patches/ai_cloudbox_server_demo.sql
 
 `source=desktop` 时走 xdotool(X11 原生界面),否则走 CDP。坐标一律按**视口像素**,
 由前端把 `<img>` 上的位置折算过来。
+
+`/live/activity` 返回 `{stream, seq, now, actions}`,每条动作形如
+`{"seq":12,"at":…,"source":"browser","type":"click","x":640,"y":420,"label":"登录"}`
+(`type`:click / fill / scroll / key / type / navigate / read / wait / screenshot)。
+
+- **为什么要有它**:画面隔一会儿才换一张,两张之间 agent 点了哪儿图上看不出来,人只会觉得
+  「画面自己跳了」。面板拿到落点后先在旧画面上演一遍「光标移过去 → 按下」,再换新画面。
+- **只记 agent**:记录点在 MCP 边界(`McpCloudboxBootstrap.invoke`,并发闸之内),
+  不在 `BrowserSession` —— 后者的 mouseClick 也被 `/live/input` 复用,在那里记会把人的点击
+  回显成 agent 的。拿不到许可、执行失败的调用不记。
+- **不记输入原文**:`fill` / `type` 只给字数。密码框在截图上是圆点,原文却会经这个无鉴权端点流出。
+- **纯内存环形缓冲**(64 条),进程重启即清空;`stream` 变了说明重启过,面板据此重对游标。
+  不带 `after` 时只回最新一条(面板首次打开用它把光标摆回原位,不重演积压)。
+- 旧版节点没有这个端点(404):面板降级为只画人自己的点击,每 30 秒再探一次,节点升级后自动恢复。
 
 > **`Unexpected token '<'` 是怎么回事**:前端请求 `/live/*` 却拿到了 `index.html`(SPA 回退)。
 > 说明 nginx 少了 `location /cloudbox/` 转发,见 `deploy/nginx-cloudbox.conf`。

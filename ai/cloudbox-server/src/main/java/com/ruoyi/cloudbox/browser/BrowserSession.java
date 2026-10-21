@@ -388,9 +388,11 @@ public final class BrowserSession
         }
         ensureReady();
 
+        // 顺带回传输入框中心(focus 会把它滚进视口,所以要在 focus 之后量):
+        // 「云电脑」面板据此把 agent 的光标移到输入框上,而不是只在角落里弹个「正在输入」
         String js = "(() => {"
                 + " const el = document.querySelector(" + quote(selector) + ");"
-                + " if (!el) return false;"
+                + " if (!el) return null;"
                 + " el.focus();"
                 + " if ('value' in el) {"
                 + "   el.value = '';"
@@ -398,13 +400,17 @@ public final class BrowserSession
                 + " } else if (el.isContentEditable) {"
                 + "   el.textContent = '';"
                 + " }"
-                + " return true;"
+                + " const r = el.getBoundingClientRect();"
+                + " return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)};"
                 + "})()";
         Object focused = cdp.evaluate(js, props.getBrowser().getActionTimeoutMs());
-        if (!Boolean.TRUE.equals(focused))
+        if (focused == null)
         {
             throw new ServiceException("找不到输入框: " + selector);
         }
+        JSONObject point = focused instanceof JSONObject object
+                ? object
+                : JSON.parseObject(focused.toString());
         if (!text.isEmpty())
         {
             // insertText 会走真实的输入法通道,触发 input/change,React 受控组件才认
@@ -423,6 +429,8 @@ public final class BrowserSession
         out.put("selector", selector);
         out.put("chars", text.length());
         out.put("submitted", submitted);
+        out.put("x", point.getInteger("x"));
+        out.put("y", point.getInteger("y"));
         return out;
     }
 
