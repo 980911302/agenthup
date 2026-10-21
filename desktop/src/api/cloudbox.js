@@ -1,0 +1,63 @@
+/**
+ * 云电脑实时画面。
+ *
+ * 为什么不用 `api/request.js` 的 axios 实例:那个实例带 `baseURL=/dev-api`,
+ * 会把 `/cloudbox/...` 拼成 `/dev-api/cloudbox/...` 打到后端去。这两个端点
+ * 属于云节点、不经过后端,用原生 fetch 反而更直接。
+ *
+ * 开发态走 Vite 代理 `/cloudbox`(见 vite.config.js),同源、无 CORS;
+ * 打包态可设 `VITE_CLOUDBOX_BASE=http://10.72.121.114:8091` 直连(云节点已开 CORS)。
+ */
+const BASE = (import.meta.env.VITE_CLOUDBOX_BASE || '/cloudbox').replace(/\/+$/, '')
+
+/** 面板顶部状态:浏览器是否在线、当前页面、分辨率 */
+export async function getCloudboxState() {
+  const res = await fetch(`${BASE}/live/state`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store'
+  })
+  if (!res.ok) {
+    throw new Error(`状态接口返回 HTTP ${res.status}`)
+  }
+  return res.json()
+}
+
+/**
+ * 一张画面的地址。
+ *
+ * 返回 URL 而不是把图取成 blob:让 <img> 自己加载,GIF 式轮询只需换 src,
+ * 省一次内存拷贝,也不会因为组件卸载而泄漏 blob URL。
+ */
+export function cloudboxScreenUrl(source = 'browser') {
+  // 时间戳破坏缓存 —— 实时画面被任何一层缓存住,面板看起来就是「卡住不动」
+  return `${BASE}/live/screen?source=${encodeURIComponent(source)}&t=${Date.now()}`
+}
+
+/**
+ * 把面板上的一次操作转给云电脑。
+ *
+ * `<img>` 上拿到的坐标是屏幕像素,这里不动它 —— 换算成视口像素是调用方的事
+ * (只有面板知道自己把画面缩放到了多大)。
+ *
+ * @param {{type: string}} payload type: click | move | wheel | key | type
+ */
+export async function sendCloudboxInput(payload) {
+  const res = await fetch(`${BASE}/live/input`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+  if (!res.ok) {
+    // 503/500 时正文是 {"error": "..."} —— 把中文原因抛上去给面板显示
+    let detail = `HTTP ${res.status}`
+    try {
+      const data = await res.json()
+      if (data?.error) detail = data.error
+    } catch {
+      // 正文不是 JSON(代理挂了),保留状态码
+    }
+    throw new Error(detail)
+  }
+  return res.json()
+}

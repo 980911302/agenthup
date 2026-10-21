@@ -3,13 +3,34 @@ import vue from '@vitejs/plugin-vue'
 import path from 'path'
 import fs from 'fs'
 
-const backend = 'http://localhost:8080'
+const backend = process.env.BACKEND_ORIGIN || 'http://localhost:8080'
+/**
+ * 云电脑节点(cloudbox-server):右侧「云电脑」面板经这个代理取实时画面。
+ *
+ * 为什么走代理而不是让页面直连:开发态页面在 5173、云节点在 8091,跨源要 CORS,
+ * 且地址会写死在前端代码里;代理之后同源,换节点只改这一行(或用 CLOUDBOX_ORIGIN 覆盖)。
+ * 打包态若要直连,设 VITE_CLOUDBOX_BASE=http://<节点>:8091(云节点已开 CORS)。
+ */
+const cloudbox = process.env.CLOUDBOX_ORIGIN || 'http://10.72.121.114:8091'
 const proxy = {
   '/dev-api': {
     target: backend,
     changeOrigin: true,
     ws: true,
     rewrite: (p) => p.replace(/^\/dev-api/, ''),
+    configure: (proxyReq) => {
+      proxyReq.on('error', (err) => {
+        if (err?.code === 'EPIPE' || err?.code === 'ECONNRESET' || err?.code === 'ECONNREFUSED') return
+      })
+    }
+  },
+  '/cloudbox': {
+    target: cloudbox,
+    changeOrigin: true,
+    rewrite: (p) => p.replace(/^\/cloudbox/, ''),
+    // 场景是 2 秒一张的持续轮询,超时放宽松些,别让代理比云节点先放弃
+    timeout: 30000,
+    proxyTimeout: 30000,
     configure: (proxyReq) => {
       proxyReq.on('error', (err) => {
         if (err?.code === 'EPIPE' || err?.code === 'ECONNRESET' || err?.code === 'ECONNREFUSED') return

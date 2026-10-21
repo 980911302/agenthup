@@ -28,6 +28,7 @@ import { genId } from '../utils/id'
 import { confirmDanger, toast } from '@agenthub-cloud/ui'
 import { client, clientTools } from '../lib/chatClient'
 import AppPreviewPanel from '../components/AppPreviewPanel.vue'
+import CloudboxPanel from '../components/CloudboxPanel.vue'
 import { getAppBySession } from '../api/app'
 import { appPreviewRequest } from '../tools/appTools'
 import { useDockResize } from '../composables/useDockResize'
@@ -59,7 +60,7 @@ const settingsTab = ref('profile')
  * 右侧栏:应用预览与工作区**互斥**共用同一条侧栏(参照 baize:同屏只开一个,
  * 侧栏占位挤压聊天区而不是浮层覆盖),宽度可拖。
  */
-const rightDock = ref(null) // null | 'app' | 'workspace'
+const rightDock = ref(null) // null | 'app' | 'workspace' | 'cloud'
 const appPanelOpen = computed({
   get: () => rightDock.value === 'app',
   set: value => {
@@ -72,6 +73,17 @@ const workspaceOpen = computed({
   set: value => {
     if (value) rightDock.value = 'workspace'
     else if (rightDock.value === 'workspace') rightDock.value = null
+  }
+})
+/**
+ * 云电脑面板:看云端那台机器当前的浏览器/桌面画面。
+ * 与另外两个面板一样互斥 —— 同屏只开一个,侧栏挤压聊天区而不是盖住它。
+ */
+const cloudOpen = computed({
+  get: () => rightDock.value === 'cloud',
+  set: value => {
+    if (value) rightDock.value = 'cloud'
+    else if (rightDock.value === 'cloud') rightDock.value = null
   }
 })
 const dock = useDockResize(chatMainRef)
@@ -797,7 +809,20 @@ onBeforeUnmount(() => {
 
         <div class="chat__stage">
           <!-- 右侧栏入口:纵向成组排列,靠右垂直居中(避免各自绝对定位互相压住) -->
-          <div v-if="boundApp || turns.length > 0" class="chat__fabs">
+          <div class="chat__fabs">
+            <button
+              type="button"
+              class="chat__workspace-fab"
+              :class="{ 'is-active': cloudOpen }"
+              title="云电脑 (实时画面)"
+              @click="cloudOpen = !cloudOpen"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2.5" y="5" width="19" height="12" rx="2"/>
+                <path d="M8 21h8M12 17v4"/>
+              </svg>
+              <span class="chat__workspace-fab-label">云电脑</span>
+            </button>
             <button
               v-if="boundApp"
               type="button"
@@ -960,6 +985,11 @@ onBeforeUnmount(() => {
         :project-id="pendingProjectId || activeSession?.projectId || null"
         :target-path="targetWorkspacePath"
         @close="workspaceOpen = false"
+      />
+      <CloudboxPanel
+        v-else-if="rightDock === 'cloud'"
+        :visible="true"
+        @close="cloudOpen = false"
       />
       <AppPreviewPanel
         v-else
