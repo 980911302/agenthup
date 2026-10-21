@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { cloudboxScreenUrl, getCloudboxState, sendCloudboxInput } from '../api/cloudbox'
 import { useCloudboxActivity } from '../composables/useCloudboxActivity'
+import { useCloudboxStream } from '../composables/useCloudboxStream'
 
 /**
  * 右侧栏「云电脑」面板:看云端那台机器在干什么,并且能直接上手操作。
@@ -9,8 +10,11 @@ import { useCloudboxActivity } from '../composables/useCloudboxActivity'
  * 与「应用预览」「工作区」互斥共用同一条侧栏(见 ChatView 的 rightDock)。
  *
  * 三个刷新节奏分开:
- *   - 画面:平时 2 秒一张;有人操作或 agent 有动作后的几秒内加快到「上一张回来就取下一张」。
- *     这是"正在发生什么",操作完干等 2 秒才看到结果,体验就是"卡";
+ *   - 画面:浏览器档优先走实时流(云节点 screencast 推帧,见 useCloudboxStream);流不可用时
+ *     (旧节点、离线、断线重连中)以及桌面档,轮询 /live/screen:平时 2 秒一张,有人操作或
+ *     agent 有动作后的几秒内加快到「上一张回来就取下一张」。
+ *     轮询为什么快不起来:每张都是一次请求往返 + 截图 + 空闲后的 TCP 慢启动,ZeroTier 上一张约 1 秒;
+ *     推流的连接一直有数据,这几样都省了;
  *   - 状态 5 秒一次(在线/URL/标题),变化没那么快,没必要每帧都打;
  *   - agent 动作流 0.7 秒一次(纯内存端点),驱动画面上的光标动画,见 useCloudboxActivity。
  * 面板不可见、暂停或页面在后台时全部停下 —— 没人看还每 2 秒截一张,云节点 CPU 白烧。
@@ -30,13 +34,25 @@ const FRAME_ACTIVE_MS = 300
 const ACTIVE_WINDOW_MS = 6000
 const STATE_MS = 5000
 /**
+ * 页面切到后台多久才断开实时流:Cmd+Tab 看一眼别的窗口就回来,不值得断开重连
+ * (重连要一个往返才出画面)。轮询与动作流照旧一进后台就停。
+ */
+const HIDDEN_STREAM_GRACE_MS = 1500
+/**
  * agent 光标滑过去最多 720ms:落下之前先别换新帧 —— 新帧里已经是点完的结果,
  * 提前换上就成了「页面先变、光标后到」,因果是反的。到点没落下(被打断)也自动放行。
+ *
+ * <p><b>只管轮询,实时流不压帧</b>:动作是 0.7 秒一次轮询来的,而流里这个动作的结果帧往往比
+ * 动作本身先到(点击 → 重绘 → 推过来只要两三百毫秒)。那时再压帧换不回因果,只会在 agent
+ * 最忙的时候让画面卡住。所以流模式接受实时顺序:画面永远是此刻,光标动画退成「事后标注」——
+ * 告诉人 agent 刚点了哪儿,而不是预告它要点哪儿。
  */
 const FRAME_HOLD_MAX_MS = 1000
 
 const source = ref('browser')      // browser | desktop
 const paused = ref(false)
+/** document.hidden 的响应式镜像:实时流要跟着它断开/重连(后台标签页里没人看) */
+const pageHidden = ref(typeof document !== 'undefined' && document.hidden)
 /**
  * 控制开关。默认开:用户点开这个面板多半就是想自己操作。
  * 关掉后画面照常刷新、但鼠标键盘不再转发 —— 避免「只想看看」时误点,
@@ -50,12 +66,23 @@ const state = ref(null)
 const stateError = ref('')
 const frameFailed = ref(false)
 const inputError = ref('')
+/** 底栏的一次性提示(「已复制 12 个字」),和错误分开:错误优先 */
+const notice = ref('')
+const rootRef = ref(null)
 const stageRef = ref(null)
 const screenRef = ref(null)
+/** 面板自己画的右键菜单(浏览器档):{ id, left, top, flipX, flipY, legacy } */
+const contextMenu = ref(null)
+/**
+ * 全屏方式:native = 浏览器全屏(Fullscreen API);
+ * window = 浏览器不让全屏(嵌在不允许全屏的容器里)时,退化为铺满整个窗口。
+ */
+const fullscreenMode = ref(null)
 
 let frameTimer = null
 let stateTimer = null
 let inputErrorTimer = null
+let noticeTimer = null
 let frameLoading = false
 let frameQueued = false
 let lastActivityAt = 0
@@ -69,6 +96,7 @@ const online = computed(() => {
 const statusText = computed(() => {
   if (stateError.value) return stateError.value
   if (inputError.value) return inputError.value
+  if (notice.value) return notice.value
   if (!state.value) return '连接中…'
   if (source.value === 'desktop') {
     return state.value.desktop?.enabled
@@ -113,7 +141,8 @@ const activity = useCloudboxActivity({
   active: () => props.visible && !paused.value && !document.hidden,
   onAction: () => {
     lastActivityAt = Date.now()
-    holdFramesUntil = Date.now() + FRAME_HOLD_MAX_MS
+    // 实时流不压帧(见 FRAME_HOLD_MAX_MS):压了也换不回因果,只会让画面在 agent 最忙时卡住
+    if (!streamLive.value) holdFramesUntil = Date.now() + FRAME_HOLD_MAX_MS
   },
   onLand: () => {
     holdFramesUntil = 0
@@ -121,6 +150,63 @@ const activity = useCloudboxActivity({
   }
 })
 const { cursor, effects, label: activityLabel } = activity
+
+// ---------------------------------------------------------------- 实时流(浏览器档)
+
+/**
+ * 浏览器档优先走实时流;拉不到的时候(旧节点 404、离线 503、断线重连中)下面那套轮询照常顶上 ——
+ * 两条路写的是同一个 frameUrl,画面盒子、点击换算、动画层都不用知道画面是怎么来的。
+ * 桌面档(scrot)没有流,一直轮询。
+ */
+const stream = useCloudboxStream({ onFrame: onStreamFrame })
+const streamLive = computed(() => source.value === 'browser' && stream.status.value === 'live')
+/** 没人看(收起、暂停、后台、切到桌面档)就断开:云节点要等连接断了才停 screencast */
+const streamWanted = computed(() => props.visible && !paused.value && !pageHidden.value
+  && source.value === 'browser')
+
+watch(streamWanted, wanted => (wanted ? stream.start() : stream.stop()), { immediate: true })
+
+// 流断了(或还没连上就失败):轮询马上接上,别让画面停在断流那一刻干等下一个 2 秒
+watch(streamLive, live => {
+  if (!live) refreshSoon(0)
+})
+
+/** 解码赶不上来帧时只留最新一张:慢机器上宁可跳帧,也不越播越落后 */
+let pendingStreamFrame = null
+let presentingStreamFrame = false
+
+function onStreamFrame(jpeg) {
+  pendingStreamFrame = jpeg
+  if (!presentingStreamFrame) void presentStreamFrames()
+}
+
+/** 解码完再换上(与轮询的预加载同理:直接换 src 会先白一下) */
+async function presentStreamFrames() {
+  presentingStreamFrame = true
+  try {
+    while (pendingStreamFrame) {
+      const jpeg = pendingStreamFrame
+      pendingStreamFrame = null
+      const url = URL.createObjectURL(new Blob([jpeg], { type: 'image/jpeg' }))
+      const image = new Image()
+      image.src = url
+      try {
+        await image.decode()
+      } catch {
+        URL.revokeObjectURL(url)
+        continue
+      }
+      // 解码途中流停了(暂停、切档):这张不要,画面停在停下的那一刻
+      if (!streamLive.value) {
+        URL.revokeObjectURL(url)
+        continue
+      }
+      showFrame(url, { width: image.naturalWidth, height: image.naturalHeight })
+    }
+  } finally {
+    presentingStreamFrame = false
+  }
+}
 
 const cursorStyle = computed(() => ({
   left: cursor.x + '%',
@@ -152,6 +238,8 @@ function tickFrame() {
   frameTimer = null
   // 暂停/后台时不排下一帧:恢复时由 watch(paused) / visibilitychange 重新拉起
   if (!props.visible || paused.value || document.hidden) return
+  // 实时流在推:不轮询。流一断,watch(streamLive) 会把轮询重新拉起来
+  if (streamLive.value) return
   const hold = holdFramesUntil - Date.now()
   if (hold > 0) {
     scheduleFrame(hold)
@@ -176,9 +264,7 @@ function loadFrame() {
   // 看起来像"页面在刷新"。预加载让旧帧一直显示到新帧解码完成。
   const next = new Image()
   next.onload = () => settleFrame(src, () => {
-    frameUrl.value = url
-    frameSize.value = { width: next.naturalWidth, height: next.naturalHeight }
-    frameFailed.value = false
+    showFrame(url, { width: next.naturalWidth, height: next.naturalHeight })
   })
   next.onerror = () => settleFrame(src, () => {
     // 不撤掉旧画面:偶发一张 503(Chromium 正忙)就整块换成占位,画面会一闪一闪
@@ -190,8 +276,9 @@ function loadFrame() {
 
 function settleFrame(src, apply) {
   frameLoading = false
-  // 加载途中切了来源:这张是另一路的画面,丢掉
-  if (src === source.value) apply()
+  // 加载途中切了来源:这张是另一路的画面,丢掉。
+  // 加载途中流接上了:这张是流之前请求的,别拿它盖掉流里更新的画面
+  if (src === source.value && !streamLive.value) apply()
   if (frameQueued) {
     frameQueued = false
     scheduleFrame(0)
@@ -200,8 +287,9 @@ function settleFrame(src, apply) {
   if (props.visible && !paused.value) scheduleFrame()
 }
 
-/** 尽快取一帧(操作之后看结果);正在取就排在它后面 */
+/** 尽快取一帧(操作之后看结果);正在取就排在它后面。流在推的时候结果自己会来 */
 function refreshSoon(delay = 120) {
+  if (streamLive.value) return
   if (frameLoading) {
     frameQueued = true
     return
@@ -209,10 +297,32 @@ function refreshSoon(delay = 120) {
   scheduleFrame(delay)
 }
 
-/** 「立即刷新」按钮:绕过调度直接取,暂停时也能手动点一下看最新一帧 */
+/**
+ * 「立即刷新」按钮:绕过调度直接取,暂停时也能手动点一下看最新一帧。
+ * 流在推时改为重连一次 —— 画面看着卡住时,人能手动救一下。
+ */
 function refreshNow() {
-  loadFrame()
+  if (streamLive.value) stream.restart()
+  else loadFrame()
   void refreshState()
+}
+
+/**
+ * 换上一帧(轮询与流共用)。流的帧是 blob 地址,换下来就得回收 —— 十几帧一秒,
+ * 不回收的话几分钟就攒下几百兆。
+ */
+function showFrame(url, size) {
+  const previous = frameUrl.value
+  frameUrl.value = url
+  frameSize.value = size
+  frameFailed.value = false
+  revokeLater(previous, url)
+}
+
+function revokeLater(previous, current = '') {
+  if (!previous || previous === current || !previous.startsWith('blob:')) return
+  // 等 <img> 换到新地址之后再回收:Vue 还没打补丁的那一瞬,旧地址仍挂在 <img> 上
+  void nextTick(() => URL.revokeObjectURL(previous))
 }
 
 function markActivity() {
@@ -223,6 +333,8 @@ async function refreshState() {
   if (!props.visible) return
   try {
     state.value = await getCloudboxState()
+    // 状态接口刚从失败恢复 = 节点回来了(重启、网络恢复):实时流别等退避(可能已退到半分钟),马上重连
+    if (stateError.value && stream.status.value === 'retrying') stream.restart()
     stateError.value = ''
   } catch (e) {
     stateError.value = e?.message || '云电脑状态获取失败'
@@ -267,21 +379,44 @@ watch(paused, isPaused => {
 watch(source, () => {
   // 另一路画面的宽高比和坐标系都不同:旧图、光标、涟漪一并清掉,等新的一帧
   frameFailed.value = false
+  pendingStreamFrame = null
+  revokeLater(frameUrl.value)
   frameUrl.value = ''
   frameSize.value = null
   activity.reset()
+  closeContextMenu()
   refreshSoon(0)
 })
 
-/** 从后台切回来:立刻补一帧,并把动作流拉起来(后台期间它们都停了) */
+watch(controlling, isControlling => {
+  if (!isControlling) closeContextMenu()
+})
+
+let hiddenTimer = null
+
+/** 从后台切回来:立刻补一帧,并把动作流拉起来(后台期间它们都停了);实时流跟着 pageHidden 走 */
 function onVisibilityChange() {
+  if (hiddenTimer) clearTimeout(hiddenTimer)
+  hiddenTimer = null
+  if (document.hidden) {
+    hiddenTimer = setTimeout(() => {
+      hiddenTimer = null
+      pageHidden.value = true
+    }, HIDDEN_STREAM_GRACE_MS)
+  } else {
+    pageHidden.value = false
+  }
   if (document.hidden || !props.visible || paused.value) return
   refreshSoon(0)
   void refreshState()
   activity.start()
 }
 
-onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
+})
 
 // ---------------------------------------------------------------- 输入转发
 
@@ -291,16 +426,40 @@ function flashError(message) {
   inputErrorTimer = setTimeout(() => { inputError.value = '' }, 4000)
 }
 
-async function send(payload) {
-  if (!controlling.value || !online.value) return
+function flashNotice(message) {
+  notice.value = message
+  if (noticeTimer) clearTimeout(noticeTimer)
+  noticeTimer = setTimeout(() => { notice.value = '' }, 3000)
+}
+
+/**
+ * 输入排成一条队按顺序发。按下、抬起各是一个请求,并发发出去可能乱序 —— 抬起先到,
+ * 页面就以为键一直按着,之后一动鼠标全成了拖选;桌面档还要保证「先移过去」排在按下前面。
+ */
+let inputChain = Promise.resolve()
+
+/**
+ * @param payload 输入事件
+ * @param options.quiet 失败时不在底栏报错(调用方自己处理,如右键探测旧版云节点)
+ * @returns 云节点的返回体;失败为 null —— 永不 reject,调用方可以直接 void
+ */
+function send(payload, { quiet = false } = {}) {
+  if (!controlling.value || !online.value) return Promise.resolve(null)
   markActivity()
-  try {
-    // 带上 source:服务端据此决定走 CDP(浏览器)还是 xdotool(桌面)
-    await sendCloudboxInput({ ...payload, source: source.value })
-    refreshSoon()
-  } catch (e) {
-    flashError(e?.message || '操作未送达云电脑')
-  }
+  // 带上 source:服务端据此决定走 CDP(浏览器)还是 xdotool(桌面)
+  const body = { ...payload, source: source.value }
+  const task = inputChain.then(() => sendCloudboxInput(body))
+  inputChain = task.catch(() => {})
+  return task.then(
+    result => {
+      refreshSoon()
+      return result
+    },
+    e => {
+      if (!quiet) flashError(e?.message || '操作未送达云电脑')
+      return null
+    }
+  )
 }
 
 /**
@@ -361,6 +520,12 @@ let lastClick = { x: 0, y: 0, t: 0 }
 let lastMoveSentAt = 0
 
 function onPointerDown(event) {
+  // 右键菜单开着:这一下只是关菜单,不转发 —— 与本机点掉右键菜单的手感一致
+  if (contextMenu.value) {
+    event.preventDefault()
+    closeContextMenu()
+    return
+  }
   if (!controlling.value) return
   // 只接管左键与右键;中键/侧键留给系统
   if (event.button !== 0 && event.button !== 2) return
@@ -371,9 +536,19 @@ function onPointerDown(event) {
   event.preventDefault()
   // preventScroll:聚焦不能顺手把侧栏滚一下,否则每次点击画面都会"跳"
   stageRef.value?.focus?.({ preventScroll: true })
+  showRipple(event)
+
+  // 浏览器档的右键不发原生右键,见 openContextMenu
+  if (event.button === 2 && source.value === 'browser') {
+    openContextMenu(event, point)
+    return
+  }
+
   // 指针捕获:拖出画面边界时仍能收到 move/up,否则拖动会在边缘断掉
   stageRef.value?.setPointerCapture?.(event.pointerId)
-  showRipple(event)
+  // 桌面档:xdotool 的按下落在「鼠标此刻所在处」,旧版云节点不会先挪过去 ——
+  // 不先发一次移动,右键菜单会弹在鼠标上一次停的地方(任务栏上)。队列保证移动先到
+  if (source.value === 'desktop') void send({ type: 'move', x: point.x, y: point.y })
 
   const isDouble = event.button === 0
     && Date.now() - lastClick.t < DOUBLE_CLICK_MS
@@ -459,11 +634,180 @@ function onPointerUp(event) {
 }
 
 function onStageContextMenu(event) {
-  // 右键已在 pointerdown 里转发,这里只挡掉浏览器自己的菜单
+  // 右键已在 pointerdown 里处理,这里只挡掉本机浏览器自己的菜单
   event.preventDefault()
 }
 
+// ---------------------------------------------------------------- 右键菜单(浏览器档)
+
+const MENU_WIDTH = 196
+const MENU_HEIGHT = 236
+const MENU_ITEMS = [
+  { key: 'back', label: '后退', needsUpdate: true },
+  { key: 'forward', label: '前进', needsUpdate: true },
+  { key: 'reload', label: '重新加载', needsUpdate: true },
+  { key: 'divider', divider: true },
+  { key: 'copy', label: '复制', hint: '到本机剪贴板', needsUpdate: true },
+  { key: 'paste', label: '粘贴', hint: '本机剪贴板' },
+  { key: 'selectAll', label: '全选' }
+]
+
+/** 云节点是旧版(不认 contextmenu / back / forward / reload / copy):菜单里对应项置灰 */
+let legacyInput = false
+let menuSeq = 0
+
+/**
+ * 浏览器档的右键:面板自己画菜单。
+ *
+ * <p>为什么不直接把右键发过去:Chromium 的原生右键菜单是独立窗口,浏览器档的画面是页面截图,
+ * 拍不到它 —— 人看到的就是「右键没反应」;而且模拟输入关不掉它,菜单会一直挂在云电脑
+ * 屏幕上(桌面档看得见)。所以改成:菜单由面板画;右键本身仍交给页面(contextmenu 类型),
+ * 由云节点拦下原生菜单 —— 页面若有自己的右键菜单(画在 DOM 里,截图看得见),就收起面板这份。
+ * 旧版云节点不认 contextmenu:右键就不发了(免得又挂一个看不见的原生菜单),菜单里要新版
+ * 才能做的几项置灰。
+ */
+function openContextMenu(event, point) {
+  const stage = stageRef.value?.getBoundingClientRect()
+  if (!stage) return
+  const left = event.clientX - stage.left
+  const top = event.clientY - stage.top
+  const menu = {
+    id: ++menuSeq,
+    left,
+    top,
+    // 靠右/靠下放不下就往左/往上翻,别被 stage 裁掉
+    flipX: left + MENU_WIDTH > stage.width - 8,
+    flipY: top + MENU_HEIGHT > stage.height - 8,
+    legacy: legacyInput
+  }
+  contextMenu.value = menu
+  if (legacyInput) return
+  void send({ type: 'contextmenu', x: point.x, y: point.y }, { quiet: true }).then(result => {
+    if (!result) legacyInput = true
+    if (contextMenu.value?.id !== menu.id) return
+    if (!result) contextMenu.value = { ...menu, legacy: true }
+    else if (result.pageMenu) closeContextMenu()
+  })
+}
+
+function closeContextMenu() {
+  contextMenu.value = null
+}
+
+async function runMenuAction(key) {
+  closeContextMenu()
+  stageRef.value?.focus?.({ preventScroll: true })
+  switch (key) {
+    case 'back':
+    case 'forward':
+    case 'reload':
+      await send({ type: key })
+      break
+    case 'copy': {
+      // 选区在云电脑上,剪贴板却要是本机的:取回文字再写进本机剪贴板
+      const result = await send({ type: 'copy' })
+      if (!result) return
+      const text = result.text || ''
+      if (!text) {
+        flashNotice('没有选中的文字')
+        return
+      }
+      if (await writeClipboard(text)) flashNotice(`已复制 ${text.length} 个字到本机剪贴板`)
+      else flashError('浏览器不允许写入剪贴板')
+      break
+    }
+    case 'paste': {
+      let text = ''
+      try {
+        text = await navigator.clipboard.readText()
+      } catch {
+        flashError('浏览器不允许读取剪贴板,可以直接按 ⌘V / Ctrl+V 粘贴')
+        return
+      }
+      if (text) await send({ type: 'type', text })
+      break
+    }
+    case 'selectAll':
+      await send({ type: 'key', key: 'Control+a' })
+      break
+  }
+}
+
+/**
+ * 写本机剪贴板。navigator.clipboard 只在安全上下文(https / localhost)里有;
+ * 用 IP 直接打开的 http 页面没有它,退回到临时文本框 + execCommand('copy')。
+ */
+async function writeClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.cssText = 'position:fixed;top:-1000px;opacity:0'
+    document.body.appendChild(area)
+    area.select()
+    try {
+      return document.execCommand('copy')
+    } catch {
+      return false
+    } finally {
+      area.remove()
+      stageRef.value?.focus?.({ preventScroll: true })
+    }
+  }
+}
+
+/** 菜单开着时点到 stage 外面(头部按钮、聊天区):同样收起 */
+function onDocumentPointerDown(event) {
+  if (contextMenu.value && !stageRef.value?.contains(event.target)) closeContextMenu()
+}
+
+// ---------------------------------------------------------------- 全屏
+
+/**
+ * 全屏控制。优先用浏览器全屏,并锁定键盘:否则 Esc、⌘W 这类键先被浏览器拿走,
+ * 发不到云电脑。锁定后单按 Esc 会转发,长按 Esc 才退出全屏(Chrome 会自己提示)。
+ * 浏览器不让全屏(嵌在不允许全屏的容器里)时退化为铺满窗口。
+ */
+async function toggleFullscreen() {
+  closeContextMenu()
+  if (fullscreenMode.value === 'native') {
+    await document.exitFullscreen?.().catch(() => {})
+    return
+  }
+  if (fullscreenMode.value === 'window') {
+    fullscreenMode.value = null
+    return
+  }
+  // 有的内嵌 webview 对全屏请求既不允许也不拒绝,Promise 一直挂着 —— 不设时限的话
+  // 按钮点了毫无反应。到点没进全屏就先铺满窗口;之后真进了全屏由 fullscreenchange 接管
+  const entered = await Promise.race([
+    rootRef.value.requestFullscreen().then(() => true, () => false),
+    new Promise(resolve => setTimeout(() => resolve(false), 1200))
+  ])
+  if (entered && document.fullscreenElement === rootRef.value) onFullscreenChange()
+  else fullscreenMode.value = 'window'
+  stageRef.value?.focus?.({ preventScroll: true })
+}
+
+/** 进出浏览器全屏(含用户长按 Esc / F11 退出):同步按钮状态与键盘锁定 */
+function onFullscreenChange() {
+  if (document.fullscreenElement === rootRef.value) {
+    if (fullscreenMode.value === 'native') return
+    fullscreenMode.value = 'native'
+    navigator.keyboard?.lock?.()?.catch?.(() => {})
+    return
+  }
+  if (fullscreenMode.value === 'native') {
+    fullscreenMode.value = null
+    navigator.keyboard?.unlock?.()
+  }
+}
+
 function onStageWheel(event) {
+  if (contextMenu.value) closeContextMenu()
   if (!controlling.value) return
   event.preventDefault()
   const point = toViewport(event)
@@ -493,6 +837,14 @@ const NAMED_KEYS = new Set([
 ])
 
 function onStageKeyDown(event) {
+  if (contextMenu.value) {
+    closeContextMenu()
+    // Esc 只用来关菜单,和本机一样;别的键关掉菜单后照常转发
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      return
+    }
+  }
   if (!controlling.value) return
   // 输入法组合中(拼音的音节还没上屏):每个键都是 Process,不能发,否则会把拼音字母打进去
   if (event.isComposing || event.key === 'Process') return
@@ -537,19 +889,42 @@ function onStagePaste(event) {
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  // 全屏中直接收起面板:不退出的话,浏览器会留着一个已经卸载的全屏元素
+  if (document.fullscreenElement === rootRef.value) {
+    navigator.keyboard?.unlock?.()
+    void document.exitFullscreen?.().catch(() => {})
+  }
   stopLoops()
   activity.dispose()
+  // 卸载时 streamWanted 不一定来得及变:直接断开,云节点才会停 screencast
+  stream.dispose()
+  if (hiddenTimer) clearTimeout(hiddenTimer)
+  pendingStreamFrame = null
+  if (frameUrl.value.startsWith('blob:')) URL.revokeObjectURL(frameUrl.value)
   if (inputErrorTimer) clearTimeout(inputErrorTimer)
+  if (noticeTimer) clearTimeout(noticeTimer)
 })
 </script>
 
 <template>
-  <aside class="cloudbox" aria-label="云电脑">
+  <aside
+    ref="rootRef"
+    class="cloudbox"
+    :class="{ 'is-window-full': fullscreenMode === 'window' }"
+    aria-label="云电脑"
+  >
     <header class="cloudbox__header">
       <div class="cloudbox__title">
         <span class="cloudbox__dot" :class="{ 'is-on': online, 'is-busy': !state && !stateError }"></span>
         <strong>云电脑</strong>
-        <span v-if="controlling && online" class="cloudbox__badge">控制中</span>
+        <span
+          v-if="streamLive"
+          class="cloudbox__live"
+          title="实时画面:云电脑在推流。没有这个标时是轮询截图,画面会一顿一顿"
+        >实时</span>
+        <span v-if="controlling && online" class="cloudbox__badge"><i></i>控制中</span>
       </div>
 
       <div class="cloudbox__actions">
@@ -597,6 +972,21 @@ onBeforeUnmount(() => {
         <button type="button" class="cloudbox__icon" title="立即刷新" @click="refreshNow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          class="cloudbox__icon"
+          :class="{ 'is-on': fullscreenMode }"
+          :title="fullscreenMode ? '退出全屏' : '全屏控制'"
+          @click="toggleFullscreen"
+        >
+          <svg v-if="!fullscreenMode" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+          </svg>
+          <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>
           </svg>
         </button>
 
@@ -701,6 +1091,32 @@ onBeforeUnmount(() => {
         </svg>
         <p>{{ frameFailed ? (stateError || '画面取不到,云电脑可能已离线') : '正在连接云电脑…' }}</p>
       </div>
+
+      <!-- 浏览器档的右键菜单:原生菜单拍不到,由面板画(见 openContextMenu) -->
+      <div
+        v-if="contextMenu"
+        class="cloudbox__menu"
+        :class="{ 'is-flip-x': contextMenu.flipX, 'is-flip-y': contextMenu.flipY }"
+        :style="{ left: contextMenu.left + 'px', top: contextMenu.top + 'px' }"
+        role="menu"
+        @pointerdown.stop
+      >
+        <template v-for="item in MENU_ITEMS" :key="item.key">
+          <div v-if="item.divider" class="cloudbox__menu-divider" role="separator"></div>
+          <button
+            v-else
+            type="button"
+            class="cloudbox__menu-item"
+            role="menuitem"
+            :disabled="item.needsUpdate && contextMenu.legacy"
+            :title="item.needsUpdate && contextMenu.legacy ? '云节点版本较旧,更新 cloudbox-server 后可用' : ''"
+            @click="runMenuAction(item.key)"
+          >
+            <span>{{ item.label }}</span>
+            <span v-if="item.hint" class="cloudbox__menu-hint">{{ item.hint }}</span>
+          </button>
+        </template>
+      </div>
     </div>
 
     <footer class="cloudbox__footer">
@@ -727,6 +1143,18 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  background: var(--bg-elevated, #ffffff);
+
+  /* 浏览器不让全屏时的退化:铺满整个窗口 */
+  &.is-window-full {
+    position: fixed;
+    inset: 0;
+    z-index: 3000;
+  }
+}
+
+/* 全屏时面板本身要有实色底,否则透出浏览器 ::backdrop 的黑底 */
+.cloudbox:fullscreen {
   background: var(--bg-elevated, #ffffff);
 }
 
@@ -768,15 +1196,62 @@ onBeforeUnmount(() => {
   &.is-busy { animation: cloudbox-pulse 1.2s ease-in-out infinite; }
 }
 
+/* 「实时」:画面来自推流。退回轮询(旧节点、断线重连中)时它就消失,人能看出为什么画面变卡了 */
+.cloudbox__live {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--ok-text, #047857);
+  background: var(--ok-weak, rgba(16, 185, 129, 0.12));
+
+  &::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok, #10b981);
+    animation: cloudbox-pulse 1.6s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &::before { animation: none; }
+  }
+}
+
 /* "控制中"必须一眼可见:人以为在点自己屏幕、实际点的是云电脑,是很容易出事的状态 */
 .cloudbox__badge {
   flex: 0 0 auto;
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px 1px 7px;
   border-radius: 999px;
   font-size: 11px;
+  font-weight: 600;
   line-height: 16px;
   color: var(--warn-text, #b45309);
   background: var(--warn-weak, rgba(245, 158, 11, 0.1));
+  box-shadow: inset 0 0 0 1px rgba(var(--cloudbox-human), .35);
+
+  /* 呼吸点:和画面外圈的光环同一节奏 */
+  i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: rgb(var(--cloudbox-human));
+    animation: cloudbox-beacon 1.6s ease-out infinite;
+  }
+}
+
+@keyframes cloudbox-beacon {
+  0% { box-shadow: 0 0 0 0 rgba(var(--cloudbox-human), .6); }
+  70%, 100% { box-shadow: 0 0 0 5px rgba(var(--cloudbox-human), 0); }
 }
 
 @keyframes cloudbox-pulse {
@@ -837,7 +1312,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px;
+  /* 16px 给控制中的外圈光环留位置(环 5px + 光晕),12px 时光晕会被 overflow 裁出直边 */
+  padding: 16px;
   background: var(--bg-subtle, #f7faff);
   overflow: hidden;
   outline: none;
@@ -866,6 +1342,68 @@ onBeforeUnmount(() => {
   box-shadow:
     0 0 0 1px var(--ai-border-2, rgba(30, 64, 175, 0.12)),
     var(--shadow-soft, 0 4px 20px rgba(30, 64, 175, 0.06));
+
+  /*
+   * 控制中的外圈光环:一道琥珀色的光沿画面四周不停地转,外加一圈呼吸光晕。
+   * 人以为在点自己的屏幕、实际点的是云电脑,是很容易出事的状态 —— 必须扫一眼就知道。
+   * 颜色与头部「控制中」徽标、人手点击的涟漪同色。环只画在画面外 1~5px,不盖内容。
+   */
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    padding: 3px;
+    border-radius: 13px;
+    background: conic-gradient(
+      from var(--cloudbox-spin),
+      rgba(var(--cloudbox-human), .35),
+      rgb(var(--cloudbox-human)) 18%,
+      rgba(var(--cloudbox-human), .35) 36%,
+      rgba(var(--cloudbox-human), .35) 50%,
+      rgb(var(--cloudbox-human)) 68%,
+      rgba(var(--cloudbox-human), .35) 86%
+    );
+    /* 只留 padding 那一圈:内容区与整块做异或 */
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity .3s ease;
+    pointer-events: none;
+  }
+
+  .is-controlling & {
+    animation: cloudbox-glow 2.4s ease-in-out infinite;
+
+    &::before {
+      opacity: 1;
+      animation: cloudbox-spin 3.2s linear infinite;
+    }
+  }
+}
+
+/* 注册成 <angle> 才能逐帧插值:未注册的自定义属性在动画里只会在两端之间跳变 */
+@property --cloudbox-spin {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes cloudbox-spin {
+  to { --cloudbox-spin: 360deg; }
+}
+
+@keyframes cloudbox-glow {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px rgba(var(--cloudbox-human), .45),
+      0 0 8px 1px rgba(var(--cloudbox-human), .22);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgba(var(--cloudbox-human), .8),
+      0 0 12px 3px rgba(var(--cloudbox-human), .4);
+  }
 }
 
 .cloudbox__frame {
@@ -1229,6 +1767,61 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
+/* ---- 浏览器档的右键菜单:贴着按下的位置弹出,放不下就往左/往上翻 */
+.cloudbox__menu {
+  position: absolute;
+  z-index: 5;
+  width: 196px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--bg-raised, #ffffff);
+  box-shadow:
+    0 0 0 1px var(--ai-border-2, rgba(30, 64, 175, 0.12)),
+    0 12px 32px -6px rgba(15, 23, 42, .28);
+  cursor: default;
+  animation: cloudbox-menu-in .12s ease-out;
+  transform-origin: top left;
+
+  &.is-flip-x { transform: translateX(-100%); transform-origin: top right; }
+  &.is-flip-y { transform: translateY(-100%); transform-origin: bottom left; }
+  &.is-flip-x.is-flip-y { transform: translate(-100%, -100%); transform-origin: bottom right; }
+}
+
+@keyframes cloudbox-menu-in {
+  from { opacity: 0; scale: .96; }
+}
+
+.cloudbox__menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text, #172033);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+
+  &:hover:not(:disabled) { background: var(--accent-weak, rgba(37, 99, 235, 0.10)); color: var(--accent, #2563eb); }
+  &:disabled { color: var(--text-tertiary, #8291a8); cursor: not-allowed; }
+}
+
+.cloudbox__menu-hint {
+  font-size: 11px;
+  color: var(--text-tertiary, #8291a8);
+}
+
+.cloudbox__menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--divider, rgba(30, 64, 175, 0.08));
+}
+
 .cloudbox__placeholder {
   display: flex;
   flex-direction: column;
@@ -1277,5 +1870,11 @@ onBeforeUnmount(() => {
   .cloudbox__ripple i,
   .cloudbox__sweep::before,
   .cloudbox__scan::before { animation: none; opacity: 0; }
+  /* 控制中光环停转、不呼吸,但整圈常亮 —— 提示不能因为减少动效就没了 */
+  .is-controlling .cloudbox__screen,
+  .is-controlling .cloudbox__screen::before,
+  .cloudbox__badge i { animation: none; }
+  .is-controlling .cloudbox__screen { box-shadow: 0 0 0 1px rgba(var(--cloudbox-human), .8); }
+  .is-controlling .cloudbox__screen::before { background: rgb(var(--cloudbox-human)); }
 }
 </style>

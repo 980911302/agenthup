@@ -139,7 +139,7 @@ public final class DesktopTools
             }
             case "mousedown" ->
             {
-                run(List.of(xdotool, "mousedown", buttonCode(args.getString("button"))), timeout);
+                run(atPointer(xdotool, args, "mousedown", buttonCode(args.getString("button"))), timeout);
             }
             case "mousemove" ->
             {
@@ -154,7 +154,7 @@ public final class DesktopTools
             }
             case "mouseup" ->
             {
-                run(List.of(xdotool, "mouseup", buttonCode(args.getString("button"))), timeout);
+                run(atPointer(xdotool, args, "mouseup", buttonCode(args.getString("button"))), timeout);
             }
             case "dblclick" ->
             {
@@ -189,7 +189,8 @@ public final class DesktopTools
                 // X11 没有"滚动"这个概念:滚轮就是按键 4(上)/ 5(下)
                 String code = dy > 0 ? "5" : "4";
                 int repeat = Math.min(10, Math.max(1, Math.abs(dy) / 120));
-                run(List.of(xdotool, "click", "--repeat", String.valueOf(repeat), code), timeout);
+                // 滚的是指针下面那个窗口:同样要先移过去
+                run(atPointer(xdotool, args, "click", "--repeat", String.valueOf(repeat), code), timeout);
             }
             case "type" ->
             {
@@ -218,6 +219,27 @@ public final class DesktopTools
         out.put("type", type);
         out.put("source", "desktop");
         return out;
+    }
+
+    /**
+     * 先把鼠标移到 (x,y) 再执行动作(xdotool 支持一条命令里串着写)。
+     *
+     * <p>xdotool 的 mousedown / mouseup / click 都落在「鼠标此刻所在处」,不看参数里的坐标:
+     * 不先移过去,面板上点哪儿都会按在鼠标上一次停留的地方 —— 右键菜单弹在任务栏上、
+     * 左键点到别的窗口。没带坐标的调用保持原样。
+     */
+    static List<String> atPointer(String xdotool, JSONObject args, String... action)
+    {
+        List<String> command = new ArrayList<>();
+        command.add(xdotool);
+        Integer x = args.getInteger("x");
+        Integer y = args.getInteger("y");
+        if (x != null && y != null)
+        {
+            command.addAll(List.of("mousemove", "--sync", String.valueOf(x), String.valueOf(y)));
+        }
+        command.addAll(List.of(action));
+        return command;
     }
 
     /** xdotool 的键位编号:左 1 / 中 2 / 右 3(与 CDP 的 1/4/2 恰好不同,别混) */

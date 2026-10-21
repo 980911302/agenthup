@@ -74,6 +74,17 @@ ruoyi:
         control-lock-file: ${CLOUDBOX_CONTROL_LOCK:}
         control-lock-seconds: 30
         screenshot-timeout-ms: 15000
+      # 面板「浏览器」档的实时流(GET /live/stream,CDP screencast → MJPEG)。桌面档照旧轮询 /live/screen。
+      live:
+        # 关掉后 /live/stream 回 404,面板与对待旧节点一样退回轮询 —— 流出问题时不用动前端就能回退
+        stream-enabled: ${CLOUDBOX_STREAM_ENABLED:true}
+        # 推帧上限:靠推迟 screencastFrameAck 实现,限的是 Chromium 编几帧,页面有动画时省云主机的 CPU
+        stream-max-fps: 15
+        stream-quality: 70
+        # 每个观看者占一个 Tomcat 线程直到断开;上限防泄漏的连接把线程池吃光
+        stream-max-viewers: 4
+        # 画面静止时多久补发一帧:必须明显小于链路上最短的空闲超时(Vite 代理 30s、nginx 120s)
+        stream-keep-alive-seconds: 10
 
 logging:
   level:

@@ -7,13 +7,13 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.cloudbox.CloudboxProperties;
 import com.ruoyi.cloudbox.WorkspaceOutputs;
@@ -45,8 +45,15 @@ public final class BrowserSession
     private final CloudboxProperties props;
     private final AiToolProperties aiToolProperties;
 
-    /** 视口已按哪个 target 设过;target 变了(重连/换页)就要重设 */
-    private volatile String readyTarget;
+    /**
+     * 视口已在哪条连接上设过(见 {@link CdpClient#getConnectionGeneration()})。
+     *
+     * <p>按连接而不是按 target 判断:Page.enable 与视口覆盖都挂在 DevTools 会话上,
+     * 连接一断就失效 —— 哪怕重连回的是同一个 target。按 target 比的话,别处(状态接口的
+     * pageInfo)先把连接悄悄连回来,这里就会误以为「没换页、不用重设」,视口退回窗口大小,
+     * 点击坐标与实时流的画面尺寸一起漂。
+     */
+    private volatile long readyGeneration = -1;
 
     public BrowserSession(CdpClient cdp, CloudboxProperties props, AiToolProperties aiToolProperties)
     {
@@ -80,6 +87,7 @@ public final class BrowserSession
             throw new ServiceException("缺少 type(click / move / wheel / key / type)");
         }
         ensureReady();
+        JSONObject out = new JSONObject();
         switch (type)
         {
             case "click" ->
@@ -170,12 +178,84 @@ public final class BrowserSession
                 params.put("text", text);
                 cdp.send("Input.insertText", params, props.getBrowser().getActionTimeoutMs());
             }
+            // 以下几种给面板的右键菜单用:原生菜单拍不到,面板自己画一个
+            case "contextmenu" ->
+            {
+                int x = requireCoord(args, "x");
+                int y = requireCoord(args, "y");
+                out.put("pageMenu", contextMenu(x, y));
+            }
+            case "back" -> history(-1);
+            case "forward" -> history(1);
+            case "reload" -> cdp.send("Page.reload", new JSONObject(), props.getBrowser().getActionTimeoutMs());
+            case "copy" -> out.put("text", selectedText());
             default -> throw new ServiceException("不支持的输入类型: " + type);
         }
-        JSONObject out = new JSONObject();
         out.put("status", "ok");
         out.put("type", type);
         return out;
+    }
+
+    /**
+     * 面板上的右键:交给页面,但不让 Chromium 弹原生菜单。
+     *
+     * <p>原生右键菜单是 Chromium 自己画的独立窗口:页面截图拍不到(面板上看着「右键没反应」),
+     * CDP 模拟的输入也关不掉它 —— 会一直挂在云电脑屏幕上,桌面档里看得见,还挡操作。
+     * 所以先在 window 上挂一个一次性监听(冒泡阶段、此刻最后注册,排在页面所有处理之后):
+     * 页面自己处理了右键(自定义菜单画在 DOM 里,截图看得见)就不管;没处理就 preventDefault
+     * 拦下原生菜单,由面板画自己的菜单。
+     *
+     * <p>已知漏网:右键落在 iframe 里,或页面在 document 上 stopPropagation —— 监听收不到,
+     * 原生菜单照弹(只是拍不到);此时返回 false,面板照样出自己的菜单。
+     *
+     * @return 页面是否自己处理了右键(true 时面板不再叠一层菜单)
+     */
+    private boolean contextMenu(int x, int y)
+    {
+        long timeout = props.getBrowser().getActionTimeoutMs();
+        cdp.evaluate("(() => { window.__cloudboxContextMenu = null;"
+                + " window.addEventListener('contextmenu', e => {"
+                + "   window.__cloudboxContextMenu = e.defaultPrevented;"
+                + "   if (!e.defaultPrevented) e.preventDefault();"
+                + " }, { once: true }); })()", timeout);
+        // dispatchMouseEvent 要等渲染进程处理完才返回,contextmenu 此时已经派发过了
+        mouseClick(x, y, "right");
+        return Boolean.TRUE.equals(cdp.evaluate("window.__cloudboxContextMenu === true", timeout));
+    }
+
+    /**
+     * 后退/前进:走导航历史,而不是发 Alt+← —— CDP 模拟的按键只到渲染进程,
+     * 到不了浏览器自己的快捷键。
+     */
+    private void history(int delta)
+    {
+        long timeout = props.getBrowser().getActionTimeoutMs();
+        JSONObject history = cdp.send("Page.getNavigationHistory", new JSONObject(), timeout);
+        JSONArray entries = history.getJSONArray("entries");
+        int target = history.getIntValue("currentIndex") + delta;
+        if (entries == null || target < 0 || target >= entries.size())
+        {
+            throw new ServiceException(delta < 0 ? "没有可后退的页面" : "没有可前进的页面");
+        }
+        JSONObject params = new JSONObject();
+        params.put("entryId", entries.getJSONObject(target).getIntValue("id"));
+        cdp.send("Page.navigateToHistoryEntry", params, timeout);
+    }
+
+    /**
+     * 当前选中的文字,给面板「复制到本机剪贴板」用(云电脑自己的剪贴板人够不着)。
+     * 输入框里的选区 getSelection() 拿不到,要单独取;密码框不给。
+     */
+    private String selectedText()
+    {
+        Object text = cdp.evaluate("(() => {"
+                + " const a = document.activeElement;"
+                + " if (a && typeof a.selectionStart === 'number' && a.selectionStart !== a.selectionEnd"
+                + "     && a.type !== 'password')"
+                + "   return a.value.substring(a.selectionStart, a.selectionEnd);"
+                + " return String(window.getSelection() || '');"
+                + "})()", props.getBrowser().getActionTimeoutMs());
+        return text == null ? "" : text.toString();
     }
 
     private static int requireCoord(JSONObject args, String field)
@@ -730,17 +810,23 @@ public final class BrowserSession
 
     // ------------------------------------------------------------------ 公共
 
-    /** 触发连接(必要时选页/建连),并在换页后重设视口 */
-    private synchronized void ensureReady()
+    /**
+     * 触发连接(必要时选页/建连),并在换了连接后重设视口。
+     *
+     * <p>公开给实时流({@code BrowserScreencast})开播前调用:screencast 的画面尺寸取自视口,
+     * 视口没设好就开播,出来的是窗口大小的画面。
+     */
+    public synchronized void ensureReady()
     {
-        // 只在「没连接」或「换了页面」时才发 Page.enable:
+        // 只在「没连接」或「换了连接」时才发 Page.enable:
         // 每次输入都发一遍纯属浪费,还平白增加并发发送的碰撞机会。
-        String target = cdp.getTargetId();
-        if (!cdp.isConnected() || !Objects.equals(target, readyTarget))
+        if (!cdp.isConnected() || cdp.getConnectionGeneration() != readyGeneration)
         {
             cdp.send("Page.enable", new JSONObject(), props.getBrowser().getActionTimeoutMs());
+            // 记 Page.enable 所在的连接:设视口途中若又断线重连,代号对不上,下次进来会整套重来
+            long generation = cdp.getConnectionGeneration();
             applyViewport();
-            readyTarget = cdp.getTargetId();
+            readyGeneration = generation;
         }
     }
 

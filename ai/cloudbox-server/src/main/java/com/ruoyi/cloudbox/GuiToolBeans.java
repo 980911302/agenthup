@@ -11,6 +11,8 @@ import com.ruoyi.cloudbox.browser.BrowserSession;
 import com.ruoyi.cloudbox.browser.BrowserTools;
 import com.ruoyi.cloudbox.browser.CdpClient;
 import com.ruoyi.cloudbox.desktop.DesktopTools;
+import com.ruoyi.cloudbox.live.BrowserScreencast;
+import com.ruoyi.cloudbox.live.CdpScreencastDriver;
 import com.ruoyi.cloudbox.live.LiveActivity;
 import com.ruoyi.system.tool.AiToolProperties;
 
@@ -61,6 +63,19 @@ public class GuiToolBeans
     {
         return new LiveActivity(props.getBrowser().getViewportWidth(),
                 props.getBrowser().getViewportHeight());
+    }
+
+    /**
+     * 浏览器画面的实时流({@code /live/stream})。整个进程一路 screencast、观看者共享 ——
+     * 与 CdpClient 共用同一条连接,ack 走它的发送锁。停机走 SmartLifecycle,先于 Web 服务器
+     * 的优雅停机把流连接放掉。
+     */
+    @Bean
+    public BrowserScreencast browserScreencast(BrowserSession browserSession, CloudboxProperties props)
+    {
+        return new BrowserScreencast(
+                new CdpScreencastDriver(browserSession, props.getBrowser().getActionTimeoutMs()),
+                BrowserScreencast.Options.from(props));
     }
 
     @Bean

@@ -7,6 +7,13 @@
       "runtimeArgs": ["run", "dev"],
       "cwd": "desktop",
       "port": 5175
+    },
+    {
+      "name": "desktop-local-stream",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["CLOUDBOX_ORIGIN=http://127.0.0.1:18091", "npx", "vite", "--port", "5176", "--strictPort"],
+      "cwd": "desktop",
+      "port": 5176
     }
   ]
 }

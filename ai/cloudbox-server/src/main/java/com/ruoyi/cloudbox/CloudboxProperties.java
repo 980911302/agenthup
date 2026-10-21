@@ -5,11 +5,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * 云电脑节点的配置(前缀 {@code ruoyi.ai.cloudbox})。
  *
- * <p>分成三段,对应三条独立的失败边界:
+ * <p>分成四段,对应四条独立的失败边界:
  * <ul>
  *   <li>{@code server.*} —— MCP 传输与并发闸(挂不上端点 = 主应用连不到)</li>
  *   <li>{@code browser.*} —— CDP 连接与超时(Chromium 没起 = 工具全废)</li>
  *   <li>{@code desktop.*} —— X11 工具链(没装 xdotool/scrot = 桌面组不可用)</li>
+ *   <li>{@code live.*} —— 给人看的实时画面(流出问题 = 面板退回轮询,工具不受影响)</li>
  * </ul>
  *
  * <p>工作区根不在这里:沿用 {@code ruoyi.ai.tool.workspace-root}
@@ -22,6 +23,7 @@ public class CloudboxProperties
     private Server server = new Server();
     private Browser browser = new Browser();
     private Desktop desktop = new Desktop();
+    private Live live = new Live();
 
     public Server getServer()
     {
@@ -51,6 +53,16 @@ public class CloudboxProperties
     public void setDesktop(Desktop desktop)
     {
         this.desktop = desktop;
+    }
+
+    public Live getLive()
+    {
+        return live;
+    }
+
+    public void setLive(Live live)
+    {
+        this.live = live;
     }
 
     public static class Server
@@ -316,6 +328,96 @@ public class CloudboxProperties
         public void setScreenshotTimeoutMs(long screenshotTimeoutMs)
         {
             this.screenshotTimeoutMs = screenshotTimeoutMs;
+        }
+    }
+
+    /**
+     * 面板「浏览器」档的实时流({@code GET /live/stream},见 {@code BrowserScreencast})。
+     * 桌面档(scrot)没有流,照旧轮询 {@code /live/screen}。
+     */
+    public static class Live
+    {
+        /**
+         * 流开关。关掉后 {@code /live/stream} 回 404 —— 面板对此的处理与旧节点完全相同
+         * (退回 {@code /live/screen} 轮询),所以线上发现流有问题时不用动前端就能回退。
+         */
+        private boolean streamEnabled = true;
+
+        /**
+         * 推帧上限(帧/秒),≤0 不限。
+         *
+         * <p>靠推迟 {@code Page.screencastFrameAck} 实现:Chromium 在 ack 回来之前不发下一帧,
+         * 所以限的是它<b>编码</b>的帧数,而不是编完再丢 —— 页面有动画时,不限的话会按合成器
+         * 帧率(最高 60)逐帧编 JPEG,白白吃掉云主机一个核。
+         */
+        private int streamMaxFps = 15;
+
+        /** 推流 JPEG 质量(1-100) */
+        private int streamQuality = 70;
+
+        /**
+         * 同时观看上限。每个观看者在流的整个生命周期里占一个 Tomcat 线程,
+         * 上限防的是泄漏的连接(没关掉的标签页、反复重连的脚本)把线程池慢慢吃光。
+         */
+        private int streamMaxViewers = 4;
+
+        /**
+         * 画面静止时多久补发一帧。
+         *
+         * <p>两个作用:给链路保活(Vite 代理 30s、nginx {@code proxy_read_timeout} 120s 都是空闲超时,
+         * 静止页面不发字节就会被掐断);以及发现已断开的客户端 —— 同步写的连接只有在写的那一刻
+         * 才知道对方走没走。补发的是现拍的一张,所以 screencast 万一静默停推,画面最迟这么久也会追上。
+         */
+        private int streamKeepAliveSeconds = 10;
+
+        public boolean isStreamEnabled()
+        {
+            return streamEnabled;
+        }
+
+        public void setStreamEnabled(boolean streamEnabled)
+        {
+            this.streamEnabled = streamEnabled;
+        }
+
+        public int getStreamMaxFps()
+        {
+            return streamMaxFps;
+        }
+
+        public void setStreamMaxFps(int streamMaxFps)
+        {
+            this.streamMaxFps = streamMaxFps;
+        }
+
+        public int getStreamQuality()
+        {
+            return streamQuality;
+        }
+
+        public void setStreamQuality(int streamQuality)
+        {
+            this.streamQuality = streamQuality;
+        }
+
+        public int getStreamMaxViewers()
+        {
+            return streamMaxViewers;
+        }
+
+        public void setStreamMaxViewers(int streamMaxViewers)
+        {
+            this.streamMaxViewers = streamMaxViewers;
+        }
+
+        public int getStreamKeepAliveSeconds()
+        {
+            return streamKeepAliveSeconds;
+        }
+
+        public void setStreamKeepAliveSeconds(int streamKeepAliveSeconds)
+        {
+            this.streamKeepAliveSeconds = streamKeepAliveSeconds;
         }
     }
 }

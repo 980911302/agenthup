@@ -164,7 +164,19 @@ mysql ... < sql/patches/ai_cloudbox_server_demo.sql
 {"type":"wheel","deltaY":240}
 {"type":"key","key":"Control+a"}
 {"type":"type","text":"要输入的文字"}
+{"type":"contextmenu","x":..,"y":..}          // 仅浏览器档,返回 {pageMenu: bool}
+{"type":"back|forward|reload"}               // 仅浏览器档,走导航历史 / Page.reload
+{"type":"copy"}                              // 仅浏览器档,返回 {text: 选中的文字}
 ```
+
+- **浏览器档的右键为什么单独一个类型**:Chromium 的原生右键菜单是独立窗口,浏览器档的画面
+  (页面截图)拍不到它,而且 CDP 模拟的输入关不掉 —— 会一直挂在云电脑屏幕上。`contextmenu`
+  把右键交给页面,但在 window 上挂一次性监听:页面自己处理了(自定义菜单画在 DOM 里)就返回
+  `pageMenu=true`;没处理就拦下原生菜单,由面板画自己的菜单(后退/前进/刷新/复制/粘贴/全选)。
+  后退/前进不能发 `Alt+←`:CDP 的按键只到渲染进程,到不了浏览器自己的快捷键。
+- **桌面档的按下/抬起/滚轮先移到 (x,y)**:xdotool 的 mousedown/mouseup/click 落在
+  「鼠标此刻所在处」,不先移过去,面板上点哪儿都会按在鼠标上一次停留的地方。
+- **出错时回 400 + `{"error": "中文原因"}`**(`LiveErrorAdvice`),面板底栏直接显示。
 
 `source=desktop` 时走 xdotool(X11 原生界面),否则走 CDP。坐标一律按**视口像素**,
 由前端把 `<img>` 上的位置折算过来。

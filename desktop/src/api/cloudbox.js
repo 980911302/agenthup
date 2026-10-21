@@ -48,6 +48,39 @@ export async function getCloudboxActivity(after) {
 }
 
 /**
+ * 浏览器画面的实时流(MJPEG,multipart/x-mixed-replace),给 useCloudboxStream 用。
+ *
+ * 为什么用 fetch 自己切帧,而不是 <img src=流地址>:<img> 播流时,脚本拿不到状态码
+ * (分不清旧节点的 404 和离线的 503)、不知道每帧何时到(Chrome 只在第一帧发一次 load,
+ * 断流与静止看起来一模一样),换 src 也不保证连接真的断开 —— 而云节点要靠连接断开才停播。
+ *
+ * 失败时抛出的 Error 带 `status`:404 = 节点没有这个端点(旧版)或关了流 → 面板一直轮询、隔一阵再探;
+ * 503 = 浏览器此刻不在线 / 观看人数满了 → 先轮询、退避重试。
+ *
+ * @param {AbortSignal} signal 暂停、切档、收起面板时 abort
+ */
+export async function openCloudboxStream(signal) {
+  const res = await fetch(`${BASE}/live/stream`, {
+    method: 'GET',
+    cache: 'no-store',
+    signal
+  })
+  if (!res.ok || !res.body) {
+    let detail = `实时流接口返回 HTTP ${res.status}`
+    try {
+      const data = await res.json()
+      if (data?.error) detail = data.error
+    } catch {
+      // 正文不是 JSON(旧节点的 404 页、代理错误页):保留状态码
+    }
+    const error = new Error(detail)
+    error.status = res.status
+    throw error
+  }
+  return res
+}
+
+/**
  * 一张画面的地址。
  *
  * 返回 URL 而不是把图取成 blob:让 <img> 自己加载,GIF 式轮询只需换 src,

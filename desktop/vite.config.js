@@ -28,7 +28,10 @@ const proxy = {
     target: cloudbox,
     changeOrigin: true,
     rewrite: (p) => p.replace(/^\/cloudbox/, ''),
-    // 场景是 2 秒一张的持续轮询,超时放宽松些,别让代理比云节点先放弃
+    // 两个都是「空闲」超时(http-proxy 用 socket.setTimeout:没有字节进出才计时),不是总时长:
+    // 实时流 /live/stream 是长连接,云节点在画面静止时每 10 秒补发一帧(stream-keep-alive-seconds),
+    // 所以 30s 不会掐断活着的流;流真卡住时它反而是兜底 —— 断开后面板会自己重连或退回轮询。
+    // 调大保活间隔时,这里必须跟着放宽。
     timeout: 30000,
     proxyTimeout: 30000,
     configure: (proxyReq) => {

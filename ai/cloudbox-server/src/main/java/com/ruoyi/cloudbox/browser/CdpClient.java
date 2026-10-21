@@ -19,6 +19,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,7 +42,8 @@ import com.ruoyi.common.exception.ServiceException;
  *
  * <p><b>线程模型</b>:{@code WebSocket.Listener} 的回调在 JDK 的 HTTP 客户端线程上,
  * 只做解析与派发,不做阻塞等待;所有 {@code send} 都是「登记 future → 发送 →
- * 带超时 get」,因此调用方线程阻塞、监听线程永不阻塞。
+ * 带超时 get」,因此调用方线程阻塞、监听线程永不阻塞。{@link #subscribe} 的回调
+ * 也跑在监听线程上,同样不许阻塞。
  */
 public final class CdpClient implements AutoCloseable
 {
@@ -55,6 +57,19 @@ public final class CdpClient implements AutoCloseable
     private final Map<Long, CompletableFuture<JSONObject>> pending = new ConcurrentHashMap<>();
     private final Map<String, CopyOnWriteArrayList<CompletableFuture<JSONObject>>> waiters =
             new ConcurrentHashMap<>();
+    /**
+     * 持续订阅(如 screencast 的每一帧)。与 {@link #waiters} 分开:一次性等待在连接断开时
+     * 要整体失败,订阅则挂在客户端上、跨重连保留 —— 重连后浏览器侧要重建什么由订阅方自己决定。
+     */
+    private final Map<String, CopyOnWriteArrayList<Consumer<JSONObject>>> subscribers =
+            new ConcurrentHashMap<>();
+    /**
+     * 连接代号,每建好一条新连接 +1。
+     *
+     * <p>重连之后浏览器侧的会话状态(Page.enable、视口覆盖、screencast)全部作废,
+     * 哪怕连回的是同一个 target —— 所以「换没换连接」要看代号,不能只比 targetId。
+     */
+    private final AtomicLong generation = new AtomicLong();
 
     private final Object connectLock = new Object();
     /**
@@ -63,7 +78,8 @@ public final class CdpClient implements AutoCloseable
      * <p><b>必须串行发送</b>:JDK 的 {@link WebSocket} 在上一帧还没写完时再调
      * {@code sendText} 会抛 {@code IllegalStateException: Send pending} —— 它不排队。
      * 面板每 2 秒取一帧、每 5 秒取状态、用户还在点鼠标,三个线程同时发就会撞上,
-     * 表现是「键盘鼠标偶尔完全没反应」,而 CDP 本身完全正常。
+     * 表现是「键盘鼠标偶尔完全没反应」,而 CDP 本身完全正常。实时流每帧一个
+     * {@code Page.screencastFrameAck},同样走这把锁(见 {@link #sendAsyncIfConnected})。
      *
      * <p>只锁「发送完成」这一段,不锁等待响应 —— 截图响应有上百 KB,
      * 把等待也锁进来的话,一次截图会把所有点击堵在后面。
@@ -97,6 +113,12 @@ public final class CdpClient implements AutoCloseable
     public String getTargetId()
     {
         return targetId;
+    }
+
+    /** 当前连接的代号(见 {@link #generation});还没连过时为 0 */
+    public long getConnectionGeneration()
+    {
+        return generation.get();
     }
 
     /**
@@ -186,6 +208,96 @@ public final class CdpClient implements AutoCloseable
     }
 
     /**
+     * 持续订阅一类 CDP 事件(如 {@code Page.screencastFrame}),直到返回的句柄 close。
+     *
+     * <p>回调拿到事件的 {@code params}(多个订阅方共用同一个对象,只读),跑在 WebSocket
+     * 监听线程上:只能做转交(丢进自己的线程),<b>不能阻塞,更不能在里面调 {@link #send}</b> ——
+     * send 要等的响应正是由这个线程投递的,在这里等就是自己等自己,直到超时。
+     *
+     * <p>订阅跨重连保留,但重连后浏览器侧的状态(screencast 等)不会自己恢复,
+     * 订阅方要看 {@link #getConnectionGeneration()} 自己重建。
+     */
+    public AutoCloseable subscribe(String method, Consumer<JSONObject> handler)
+    {
+        CopyOnWriteArrayList<Consumer<JSONObject>> list =
+                subscribers.computeIfAbsent(method, k -> new CopyOnWriteArrayList<>());
+        list.add(handler);
+        return () -> list.remove(handler);
+    }
+
+    /**
+     * 在<b>当前</b>连接上发一条命令,不在调用线程上等响应。
+     *
+     * <p>给实时流用:{@code Page.screencastFrameAck} 不关心响应,也不能为它把推帧线程堵住;
+     * 后台补帧同理。<b>不建连</b>:连接断了的话,这条命令所属的那一路 screencast 已随旧连接
+     * 作废,为它重连没有意义 —— 重连与重新开播由调用方统一决定。
+     *
+     * <p>发送本身仍走 {@link #sendLock}:ack 与工具命令、截图请求并发,不串行同样会撞上
+     * {@code Send pending}。只锁「把这一帧写出去」,响应异步回来。
+     *
+     * <p>返回的 future 可能在 CDP 监听线程上完成,后续处理请用 {@code *Async} 切到自己的线程。
+     */
+    public CompletableFuture<JSONObject> sendAsyncIfConnected(String method, JSONObject params, long timeoutMs)
+    {
+        CompletableFuture<JSONObject> result = new CompletableFuture<>();
+        WebSocket socket = ws;
+        if (socket == null || socket.isOutputClosed())
+        {
+            result.completeExceptionally(new ServiceException("Chromium 调试连接未建立"));
+            return result;
+        }
+        long id = seq.incrementAndGet();
+        JSONObject request = new JSONObject();
+        request.put("id", id);
+        request.put("method", method);
+        request.put("params", params == null ? new JSONObject() : params);
+
+        CompletableFuture<JSONObject> response = new CompletableFuture<>();
+        pending.put(id, response);
+        try
+        {
+            synchronized (sendLock)
+            {
+                socket.sendText(request.toJSONString(), true).get(Math.min(timeoutMs, 10_000L),
+                        TimeUnit.MILLISECONDS);
+            }
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            pending.remove(id);
+            result.completeExceptionally(new ServiceException("CDP " + method + " 被中断"));
+            return result;
+        }
+        catch (Exception e)
+        {
+            pending.remove(id);
+            result.completeExceptionally(new ServiceException("CDP " + method + " 发送失败: " + rootMessage(e)));
+            return result;
+        }
+        response.orTimeout(timeoutMs, TimeUnit.MILLISECONDS).whenComplete((message, error) -> {
+            pending.remove(id);
+            if (error != null)
+            {
+                result.completeExceptionally(error instanceof TimeoutException
+                        ? new ServiceException("CDP " + method + " 超时(" + timeoutMs + "ms 未返回)")
+                        : new ServiceException("CDP " + method + " 失败: " + rootMessage(error)));
+                return;
+            }
+            JSONObject failure = message.getJSONObject("error");
+            if (failure != null)
+            {
+                result.completeExceptionally(
+                        new ServiceException("CDP " + method + " 失败: " + failure.getString("message")));
+                return;
+            }
+            JSONObject payload = message.getJSONObject("result");
+            result.complete(payload == null ? new JSONObject() : payload);
+        });
+        return result;
+    }
+
+    /**
      * 在页面里跑一段 JS 并取回值({@code returnByValue})。
      *
      * <p>页面抛异常时转成 {@link ServiceException},把异常描述带给模型 ——
@@ -243,7 +355,9 @@ public final class CdpClient implements AutoCloseable
                         .get(connectTimeoutMs, TimeUnit.MILLISECONDS);
                 this.ws = socket;
                 this.targetId = target.getString("id");
-                log.info("已连接 Chromium 页面 target={} title={}", targetId, target.getString("title"));
+                long connection = generation.incrementAndGet();
+                log.info("已连接 Chromium 页面 target={} title={} generation={}",
+                        targetId, target.getString("title"), connection);
             }
             catch (Exception e)
             {
@@ -341,7 +455,8 @@ public final class CdpClient implements AutoCloseable
         }
     }
 
-    private void dispatch(String text)
+    /** 包内可见:单测直接喂消息,不必起一个假的 Chromium */
+    void dispatch(String text)
     {
         JSONObject message;
         try
@@ -369,13 +484,31 @@ public final class CdpClient implements AutoCloseable
             return;
         }
         CopyOnWriteArrayList<CompletableFuture<JSONObject>> list = waiters.get(method);
-        if (list == null || list.isEmpty())
+        if (list != null && !list.isEmpty())
+        {
+            for (CompletableFuture<JSONObject> future : new ArrayList<>(list))
+            {
+                future.complete(message);
+            }
+        }
+        CopyOnWriteArrayList<Consumer<JSONObject>> handlers = subscribers.get(method);
+        if (handlers == null || handlers.isEmpty())
         {
             return;
         }
-        for (CompletableFuture<JSONObject> future : new ArrayList<>(list))
+        JSONObject params = message.getJSONObject("params");
+        JSONObject payload = params == null ? new JSONObject() : params;
+        for (Consumer<JSONObject> handler : handlers)
         {
-            future.complete(message);
+            try
+            {
+                handler.accept(payload);
+            }
+            catch (RuntimeException e)
+            {
+                // 一个订阅方出错不能连累别的订阅方,更不能把监听线程带崩(那样整条连接都收不到消息了)
+                log.warn("CDP 事件 {} 的订阅方处理失败: {}", method, rootMessage(e));
+            }
         }
     }
 

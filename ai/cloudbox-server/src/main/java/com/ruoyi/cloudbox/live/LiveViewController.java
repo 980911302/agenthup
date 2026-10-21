@@ -1,5 +1,7 @@
 package com.ruoyi.cloudbox.live;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -20,13 +22,20 @@ import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.cloudbox.CloudboxProperties;
 import com.ruoyi.cloudbox.browser.BrowserSession;
 import com.ruoyi.cloudbox.desktop.DesktopTools;
+import com.ruoyi.common.exception.ServiceException;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * 「云电脑」实时画面 + 远程输入:给 desktop 右侧面板用的 HTTP 端点。
  *
  * <p><b>为什么单独开 HTTP,而不是走 MCP</b>:MCP 是给模型用的工具通道(一次调用一个结果),
- * 而面板要的是「每 2 秒一张图 + 人手点一下就有反馈」的连续交互。两者语义不同,
+ * 而面板要的是「连续的画面 + 人手点一下就有反馈」的连续交互。两者语义不同,
  * 硬塞进 MCP 只会让模型看到一堆它不需要的画面。
+ *
+ * <p><b>画面两条路</b>:浏览器档优先走 {@code /live/stream}(screencast 推流,见
+ * {@link BrowserScreencast});桌面档(scrot)与旧面板仍轮询 {@code /live/screen}。
  *
  * <p><b>输入的地位</b>:{@code /live/input} 是人接管云电脑的入口 —— 与 agent 走同一套
  * CDP 事件(同一个 {@link BrowserSession}),所以人点出来的效果和模型调 {@code vmClick}
@@ -47,14 +56,17 @@ public class LiveViewController
     private final DesktopTools desktopTools;
     private final CloudboxProperties props;
     private final LiveActivity activity;
+    private final BrowserScreencast screencast;
 
     public LiveViewController(BrowserSession browserSession, DesktopTools desktopTools,
-                              CloudboxProperties props, LiveActivity activity)
+                              CloudboxProperties props, LiveActivity activity,
+                              BrowserScreencast screencast)
     {
         this.browserSession = browserSession;
         this.desktopTools = desktopTools;
         this.props = props;
         this.activity = activity;
+        this.screencast = screencast;
     }
 
     /**
@@ -69,6 +81,7 @@ public class LiveViewController
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("browser", describeBrowser());
         out.put("desktop", describeDesktop());
+        out.put("stream", describeStream());
         return out;
     }
 
@@ -83,6 +96,77 @@ public class LiveViewController
     public Map<String, Object> activity(@RequestParam(required = false, defaultValue = "-1") long after)
     {
         return activity.since(after);
+    }
+
+    /**
+     * 浏览器画面的实时流:{@code multipart/x-mixed-replace} 的 MJPEG,{@code <img src>} 可直接播放,
+     * 面板用 fetch 自己切帧(要能主动断开、能看状态码)。
+     *
+     * <p>同步写在请求线程上,一个观看者占一个线程直到断开 —— 观看者个位数,换来的是没有异步超时
+     * 要配(Tomcat 的异步默认 30s 就掐)、断开即异常、线程随请求归还,泄漏不了。
+     *
+     * <p>状态码是面板的分流依据:404 = 节点不支持(或关了流)→ 一直轮询、隔一阵再探;
+     * 503 = 浏览器此刻不在线或人数满了 → 先轮询、退避重试。
+     */
+    @GetMapping("/stream")
+    public void stream(HttpServletRequest request, HttpServletResponse response) throws IOException
+    {
+        if (!props.getLive().isStreamEnabled())
+        {
+            // 与旧节点(没有这个端点)同一个表现:面板据此退回 /live/screen 轮询
+            writeError(response, HttpServletResponse.SC_NOT_FOUND, "实时流未开启");
+            return;
+        }
+        if ("HEAD".equalsIgnoreCase(request.getMethod()))
+        {
+            // HEAD 的响应体被容器丢弃:照常推流的话永远写不出错,这个线程就再也回不来了
+            streamHeaders(response);
+            return;
+        }
+        BrowserScreencast.Viewer viewer;
+        try
+        {
+            viewer = screencast.join();
+        }
+        catch (ServiceException e)
+        {
+            log.debug("实时流开播失败: {}", e.getMessage());
+            writeError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, e.getMessage());
+            return;
+        }
+        try (viewer)
+        {
+            streamHeaders(response);
+            viewer.pumpTo(response.getOutputStream());
+        }
+        catch (IOException e)
+        {
+            // 对方关了面板 / 切了档 / 网络断了:正常收场。响应早已提交,往上抛只会多一条错误日志
+            log.debug("实时流观看者断开: {}", e.getMessage());
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void streamHeaders(HttpServletResponse response)
+    {
+        response.setStatus(HttpServletResponse.SC_OK);
+        response.setContentType(MjpegWriter.CONTENT_TYPE);
+        // 实时画面绝不能进任何缓存层
+        response.setHeader("Cache-Control", "no-store");
+        // nginx:即使哪层忘了 proxy_buffering off,也逐帧放行(缓冲住就成了「几秒前的画面」)
+        response.setHeader("X-Accel-Buffering", "no");
+    }
+
+    private static void writeError(HttpServletResponse response, int status, String message) throws IOException
+    {
+        response.setStatus(status);
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setHeader("Cache-Control", "no-store");
+        response.getOutputStream().write(("{\"error\":" + JSONObject.toJSONString(message) + "}")
+                .getBytes(StandardCharsets.UTF_8));
     }
 
     /**
@@ -165,6 +249,15 @@ public class LiveViewController
             browser.put("error", e.getMessage());
         }
         return browser;
+    }
+
+    /** 流的摘要:排查「面板为什么没走实时流 / 流有没有被关掉」时用 */
+    private Map<String, Object> describeStream()
+    {
+        Map<String, Object> stream = new LinkedHashMap<>();
+        stream.put("enabled", props.getLive().isStreamEnabled());
+        stream.putAll(screencast.describe());
+        return stream;
     }
 
     private Map<String, Object> describeDesktop()
