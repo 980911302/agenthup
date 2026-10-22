@@ -475,10 +475,31 @@ public final class ToolBudget
         }
         if (reason == ExhaustReason.SESSION)
         {
-            return "[系统提示] 本会话的工具预算已耗尽"
-                    + "（往返 " + session.rounds.get()
-                    + " / 调用 " + session.toolCalls.get()
-                    + " / 累计返回 " + session.totalChars.get() + " 字符）。\n"
+            // 明确报「是哪一维撞线」:只列三个计数时,用户看到累计返回才 11 万字符
+            // (上限 1000 万)会误以为预算配置错了,其实是往返次数撞了 200。
+            StringBuilder detail = new StringBuilder();
+            if (maxSessionRounds > 0 && session.rounds.get() > maxSessionRounds)
+            {
+                detail.append("会话往返 ").append(session.rounds.get())
+                        .append(" / 上限 ").append(maxSessionRounds);
+            }
+            else if (maxSessionToolCalls > 0 && session.toolCalls.get() >= maxSessionToolCalls)
+            {
+                detail.append("会话工具调用 ").append(session.toolCalls.get())
+                        .append(" / 上限 ").append(maxSessionToolCalls);
+            }
+            else if (maxSessionTotalChars > 0 && session.totalChars.get() > maxSessionTotalChars)
+            {
+                detail.append("会话累计返回 ").append(session.totalChars.get())
+                        .append(" / 上限 ").append(maxSessionTotalChars).append(" 字符");
+            }
+            else
+            {
+                detail.append("往返 ").append(session.rounds.get())
+                        .append(" / 调用 ").append(session.toolCalls.get())
+                        .append(" / 累计返回 ").append(session.totalChars.get()).append(" 字符");
+            }
+            return "[系统提示] 本会话的工具预算已耗尽（" + detail + "）。\n"
                     + "请停止继续调用工具，基于已有信息给出最终答复。"
                     + "如需继续大量操作，请开启新会话。";
         }

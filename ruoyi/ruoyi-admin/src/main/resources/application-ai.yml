@@ -251,8 +251,13 @@ ai:
       # 见 docs/ai/ai-borrowed-capabilities.md §1.1 ExitBehavior
       exit-behavior: END
       # 会话级累计(跨多轮 run)。0=不限。防「每轮刚好不超、十轮烧光」
-      max-session-rounds: 200
-      max-session-tool-calls: 500
+      #
+      # 轮次/调用次数不设会话上限:长编码任务(搭应用、连续改十几个文件)很容易到
+      # 200 轮往返,而 run 级 max-rounds 已经是 0;再叠一个 200 的会话闸,表现就是
+      # 「上下文才用 84K、工具返回才 11 万字符,却突然说预算耗尽」。
+      # 会话级真正兜成本的是下面的 1000 万字符 + run 的总时长/prompt 比例。
+      max-session-rounds: 0
+      max-session-tool-calls: 0
       # 与单次运行上限保持 1:10(改造前是 20 万 : 200 万,现在 100 万 : 1000 万),
       # 即一个会话允许约 10 个满额 run。跟着 max-total-chars 一起调,
       # 否则单次放宽后两个 run 就撞会话顶,表现成「聊一会儿就不肯调工具了」。

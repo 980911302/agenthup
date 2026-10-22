@@ -417,6 +417,23 @@ class ToolBudgetTest
     }
 
     @Test
+    void sessionRoundLimitNamesTheDimensionThatTripped()
+    {
+        ToolBudget.SessionTally tally = new ToolBudget.SessionTally();
+        ToolBudget budget = new ToolBudget(MAX_ROUNDS, HARD_MAX_ROUNDS, MAX_TOTAL_CHARS,
+                MAX_RESULT_CHARS, 0, 0.75, 0.90, ToolBudget.ExitBehavior.END,
+                java.util.Map.of(), tally, 2, 0, 0L);
+        budget.beginRound();
+        budget.beginRound();
+        budget.beginRound();
+        assertEquals(ToolBudget.Verdict.HARD_EXCEEDED, budget.acquire("echo"));
+
+        String message = budget.describeExhausted();
+        assertTrue(message.contains("会话往返 3 / 上限 2"), message);
+        assertFalse(message.contains("累计返回"), "撞的是轮次,不要再用字符数误导");
+    }
+
+    @Test
     void registry_get_nullWhenNotOpen()
     {
         ToolBudgetRegistry registry = new ToolBudgetRegistry();
