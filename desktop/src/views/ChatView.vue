@@ -1192,20 +1192,16 @@ onBeforeUnmount(() => {
    * 让聊天区让位而不是被盖住。包升级后若类名变化,侧栏本身仍可用(只是回到浮层观感)。
    */
   :deep(.ws-drawer) {
-    position: relative !important;
-    inset: auto !important;
-    width: 100% !important;
     /*
-     * 用 flex + min-height: 0 代替 height: 100%。
-     *
-     * 这是 flex 子项能不能滚的关键:flex 子项默认 min-height: auto,内容一长就
-     * 「不小于内容高度」,于是 height: 100% 形同虚设 —— 抽屉被撑破容器,它内部那个
-     * overflow: auto 的列表也跟着被撑高,滚动条永远不出现(文件多了就只能看到前面几屏)。
-     * min-height: 0 允许它收缩到容器高度,内部才会真正出现滚动。
+     * 必须用 absolute + inset 而不是「flex:1 + height:auto」:
+     * WorkspaceDrawer 的根节点外面还有一层无样式的 wrapper div,flex 作用在 wrapper 上,
+     * 抽屉自身仍是 auto 高度 —— 内容一长 wrapper 就被撑高,内部 overflow:auto 的列表
+     * 永远拿不到确定高度,滚动条不出现。absolute 直接以 dock 为包含块,绕开 wrapper。
      */
-    flex: 1 1 0 !important;
-    min-height: 0 !important;
-    height: auto !important;
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
     transform: none !important;
     box-shadow: none !important;
     border-left: none !important;
