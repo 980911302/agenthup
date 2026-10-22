@@ -332,8 +332,9 @@ ai:
       queue-capacity: 200
       # worker 心跳超过此时间仍未更新则转 INTERRUPTED，释放会话活动锁
       stale-timeout-ms: 120000
-      # Run 总时长兜底秒数:超过即强制 INTERRUPTED,收敛「线程活着但永久阻塞」的 Run
-      # (心跳/stale 只覆盖进程死亡,进程活着时心跳照常更新、stale 永不触发)。
+      # Run 无活动兜底秒数:连续这么久没有任何事件(token/工具/思考)才强制 INTERRUPTED,
+      # 收敛「线程活着但永久阻塞」的 Run(心跳/stale 只覆盖进程死亡)。
+      # 不是总时长 —— 长编码任务只要还在出 token、调工具就持续续期,不会被 30 分钟掐断。
       # 须大于 llm-idle + tool-batch + compact 各超时的典型组合。<=0 关闭
       max-duration-seconds: 1800
     # ai_model.context_window 未配置时的兜底值。

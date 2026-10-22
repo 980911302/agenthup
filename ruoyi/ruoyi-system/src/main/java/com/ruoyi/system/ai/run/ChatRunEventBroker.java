@@ -46,6 +46,14 @@ public class ChatRunEventBroker
     private final ChatRunProjectionService projectionService;
     private final ConcurrentHashMap<String, AtomicLong> fallbackSequences = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Object> runLocks = new ConcurrentHashMap<>();
+    /**
+     * runId → 最近一条事件的发布时间。
+     *
+     * <p>总时长兜底用它判断「线程活着但真的没进展」:长 run 只要还在出 token / 调工具,
+     * 这里就一直在续期;连续 max-duration-seconds 没有任何事件才算卡死。
+     * 纯内存、随终止清理,不参与回放。
+     */
+    private final ConcurrentHashMap<String, Long> lastActivityAt = new ConcurrentHashMap<>();
 
     public ChatRunEventBroker(StringRedisTemplate redisTemplate,
                               ApplicationEventPublisher applicationEventPublisher,
@@ -72,6 +80,7 @@ public class ChatRunEventBroker
         {
             long seq = nextSequence(runId);
             long timestamp = System.currentTimeMillis();
+            lastActivityAt.put(runId, timestamp);
             String standardEventJson = LegacyRunEventAdapter.toStandardJson(
                     runId, seq, timestamp, eventJson);
             ChatRunEventEnvelope envelope = new ChatRunEventEnvelope(
@@ -87,10 +96,18 @@ public class ChatRunEventBroker
             {
                 projectionService.release(runId);
                 fallbackSequences.remove(runId);
+                lastActivityAt.remove(runId);
                 runLocks.remove(runId, lock);
             }
             return envelope;
         }
+    }
+
+    /** 最近一条事件的发布时间(ms);没有发布过返回 0。总时长兜底按「无活动」而不是「总时长」判。 */
+    public long lastActivityAt(String runId)
+    {
+        Long at = runId == null ? null : lastActivityAt.get(runId);
+        return at == null ? 0L : at;
     }
 
     /** 返回 seq 大于 afterSeq 的保留事件，按 seq 升序。 */

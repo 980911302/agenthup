@@ -741,9 +741,13 @@ public class ChatRunExecutor
     }
 
     /**
-     * Run 总时长兜底:心跳/stale 只覆盖「进程死亡」,本兜底按本地起始时间收敛
+     * Run 无活动兜底:心跳/stale 只覆盖「进程死亡」,本兜底按**最近事件时间**收敛
      * 「线程活着但永久阻塞」的 Run(上游半开、工具挂死、未知阻塞),
-     * 防止会话活动锁(uk_ai_chat_run_active)被永久占用。须大于各分段超时之和。
+     * 防止会话活动锁(uk_ai_chat_run_active)被永久占用。
+     *
+     * <p><b>不是总时长</b>:长任务只要还在出 token、调工具,事件总线就一直在续期,
+     * 跑几个小时也不会被掐;连续 max-duration-seconds 没有任何事件才判卡死。
+     * 之前按 startedAt 算总时长,30 分钟会把正常的长编码任务直接打断。
      */
     private void enforceMaxDurationSafely()
     {
@@ -768,7 +772,12 @@ public class ChatRunExecutor
         long now = System.currentTimeMillis();
         for (ActiveRun active : activeRuns.values())
         {
-            if (now - active.startedAtMs() <= limitMs)
+            long lastActivity = eventBroker.lastActivityAt(active.runId);
+            if (lastActivity <= 0L)
+            {
+                lastActivity = active.startedAtMs();
+            }
+            if (now - lastActivity <= limitMs)
             {
                 continue;
             }
@@ -783,11 +792,11 @@ public class ChatRunExecutor
             // worker 可能正卡死,不会走 executeInternal finally,必须显式释放
             cancelChannelTools(active.sessionId);
             budgetRegistry.close(active.sessionId);
-            log.warn("对话运行超过最大时长({}s),强制结束: runId={} sessionId={}",
+            log.warn("对话运行长时间无活动({}s),强制结束: runId={} sessionId={}",
                     maxDurationSeconds, active.runId, active.sessionId);
             terminalize(active.runId, active.sessionId, ChatRunStatus.INTERRUPTED,
                     "RUN_DURATION_EXCEEDED",
-                    "运行超过最大时长(" + maxDurationSeconds / 60 + "分钟),已强制结束,可重新发起",
+                    "运行已 " + maxDurationSeconds / 60 + " 分钟没有任何输出或工具活动,已强制结束,可重新发起",
                     null, null, LegacyEventTypes.INTERRUPTED);
             active.signalTerminal();
         }

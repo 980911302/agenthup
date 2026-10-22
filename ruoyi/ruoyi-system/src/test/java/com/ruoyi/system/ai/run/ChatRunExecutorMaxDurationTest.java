@@ -54,9 +54,29 @@ class ChatRunExecutorMaxDurationTest
         verify(stuck).dispose();
         verify(budgetRegistry).close("sess-1");
         verify(runMapper).completeRun(eq("run-1"), eq(ChatRunStatus.INTERRUPTED),
-                eq("RUN_DURATION_EXCEEDED"), contains("最大时长"), any(), any(), any());
+                eq("RUN_DURATION_EXCEEDED"), contains("没有任何输出或工具活动"), any(), any(), any());
         verify(broker).publish(eq("run-1"), eq("sess-1"), anyString());
         assertTrue(runs.isEmpty(), "超期 Run 应从活动表移除,释放会话活动锁");
+    }
+
+    /** 跑了很久但事件一直在续期:总时长不再是判据,不能被 30 分钟掐断。 */
+    @Test
+    void longRunningButWithRecentEvents_isNotKilled() throws Exception
+    {
+        AiChatRunMapper runMapper = mock(AiChatRunMapper.class);
+        ChatRunEventBroker broker = mock(ChatRunEventBroker.class);
+        ToolBudgetRegistry budgetRegistry = mock(ToolBudgetRegistry.class);
+        when(broker.lastActivityAt("run-1")).thenReturn(System.currentTimeMillis());
+
+        ChatRunExecutor executor = executor(runMapper, broker, budgetRegistry, 1L);
+        Map<String, Object> runs = new ConcurrentHashMap<>();
+        runs.put("run-1", backdatedActive("run-1", "sess-1", mock(Disposable.class)));
+        ChatMessageMapperTestSupport.setField(executor, "activeRuns", runs);
+
+        executor.enforceMaxDuration();
+
+        assertTrue(runs.containsKey("run-1"), "有持续事件的活跃 run 不应被总时长兜底杀掉");
+        verifyNoInteractions(runMapper, budgetRegistry);
     }
 
     /** 未超期的 Run 不受影响;关掉兜底(<=0)时什么都不做。 */
@@ -73,7 +93,7 @@ class ChatRunExecutorMaxDurationTest
         ChatMessageMapperTestSupport.setField(executor, "activeRuns", runs);
         executor.enforceMaxDuration();
         assertTrue(runs.containsKey("run-ok"));
-        verifyNoInteractions(runMapper, broker, budgetRegistry);
+        verifyNoInteractions(runMapper, budgetRegistry);
 
         // <=0 关闭兜底:即使已超期也不动
         ChatRunExecutor off = executor(runMapper, broker, budgetRegistry, 0L);
@@ -82,7 +102,7 @@ class ChatRunExecutorMaxDurationTest
         ChatMessageMapperTestSupport.setField(off, "activeRuns", stale);
         off.enforceMaxDuration();
         assertTrue(stale.containsKey("run-off"));
-        verifyNoInteractions(runMapper, broker, budgetRegistry);
+        verifyNoInteractions(runMapper, budgetRegistry);
     }
 
     // ---------- helpers ----------
