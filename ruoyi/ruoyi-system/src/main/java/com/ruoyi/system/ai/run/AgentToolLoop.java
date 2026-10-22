@@ -54,6 +54,7 @@ import com.ruoyi.system.ai.trace.TraceSpanRecorder;
 import com.ruoyi.system.domain.AiTraceSpan;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
 import reactor.util.retry.Retry;
@@ -685,12 +686,34 @@ public class AgentToolLoop
             {
                 return true;
             }
+            if (current instanceof NonTransientAiException nonTransient)
+            {
+                // SSE 里上游自己回 error 帧(如 vmc / cline-pass 的 "Stream error occurred"):
+                // 这类错误发生在首包前时换条连接重发通常能过,不能因为异常类型叫
+                // NonTransient 就放弃。只有明确是业务/参数错误才不重试。
+                String message = nonTransient.getMessage();
+                if (message != null && (message.contains("上游模型流式响应失败")
+                        || message.contains("Stream error")))
+                {
+                    return true;
+                }
+                return false;
+            }
             if (current instanceof WebClientResponseException response)
             {
                 int status = response.getStatusCode().value();
-                return status == 429 || status == 502 || status == 503 || status == 504;
+                if (status == 429 || status == 502 || status == 503 || status == 504)
+                {
+                    return true;
+                }
+                // 200 但响应体是 SSE error:Spring AI 会包成 WebClientResponseException,
+                // 真正原因在 cause 里,继续往下看一层;其他 4xx 直接判非瞬时。
+                if (!response.getStatusCode().is2xxSuccessful())
+                {
+                    return false;
+                }
             }
-            if (current instanceof WebClientRequestException)
+            else if (current instanceof WebClientRequestException)
             {
                 return true;
             }

@@ -321,8 +321,9 @@ ai:
       llm-idle-timeout-seconds: 300
       # 首包前被上游断开(EOF / connection reset / 429/502/503/504)的重试次数。
       # 只重试「还没吐出任何 chunk」的流:已有内容或 tool_call 落地后重发会重复。
-      # 覆盖 HTTP/2 长连接被上游/代理回收的瞬时抖动,不掩盖真正的 4xx 与业务错误。
-      llm-retry-count: 1
+      # 覆盖 HTTP/2 长连接被上游/代理回收、以及上游 SSE 里回 error 帧
+      # (如 vmc/cline-pass 的 "Stream error occurred")的瞬时抖动;不掩盖真正的 4xx 与业务错误。
+      llm-retry-count: 2
       # 串行批次超时,也是并行模式下「同轮只有 1 个 tool_call」的超时。
       # 须大于子 agent idle 300s。同轮多个 tool_call 仍用 tool-execution-timeout-ms。<=0 关闭。
       tool-batch-timeout-seconds: 600

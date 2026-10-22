@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 /** 首包前断流的重试判定:连接类/上游 5xx 才重试,4xx 与业务异常不重试。 */
@@ -26,6 +27,11 @@ class AgentToolLoopRetryTest
         assertTrue(AgentToolLoop.isTransientModelError(new SocketException("Connection reset")));
         assertTrue(AgentToolLoop.isTransientModelError(WebClientResponseException.create(
                 503, "Service Unavailable", HttpHeaders.EMPTY, new byte[0], null)));
+        // 上游 SSE 里回 error 帧:Spring AI 包成 200 WebClientResponseException,cause 才是真正原因
+        NonTransientAiException upstream = new NonTransientAiException(
+                "上游模型流式响应失败（code=error）：Stream error occurred");
+        assertTrue(AgentToolLoop.isTransientModelError(upstream));
+
     }
 
     @Test
