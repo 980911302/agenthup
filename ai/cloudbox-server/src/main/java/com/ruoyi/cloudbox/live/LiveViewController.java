@@ -57,6 +57,8 @@ public class LiveViewController
     private final CloudboxProperties props;
     private final LiveActivity activity;
     private final BrowserScreencast screencast;
+    /** 云主机自身的资源指标(读 /proc,见 HostStats) */
+    private final HostStats hostStats = new HostStats();
 
     public LiveViewController(BrowserSession browserSession, DesktopTools desktopTools,
                               CloudboxProperties props, LiveActivity activity,
@@ -84,6 +86,18 @@ public class LiveViewController
         out.put("desktop", describeDesktop());
         out.put("stream", describeStream());
         return out;
+    }
+
+    /**
+     * 云主机自己的资源指标:CPU、内存、磁盘、负载、网速、在线时长。
+     *
+     * <p>只给面板上的「状态卡片」用,不进模型上下文。第一次调用没有采样基准,CPU 与网速
+     * 会先给 0/null(面板显示「—」),隔几百毫秒再取一次就是真实值。
+     */
+    @GetMapping("/system")
+    public Map<String, Object> system()
+    {
+        return hostStats.sample();
     }
 
     /**

@@ -121,3 +121,22 @@ export async function sendCloudboxInput(payload) {
   }
   return res.json()
 }
+
+/**
+ * 云主机自身的资源指标:CPU / 内存 / 磁盘 / 负载 / 网速 / 在线时长。
+ *
+ * 旧版云节点没有这个端点(404):调用方据此把「状态」按钮收起来,而不是每 2 秒报一次错。
+ */
+export async function getCloudboxSystem() {
+  const res = await fetch(`${BASE}/live/system`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store'
+  })
+  if (!res.ok) {
+    const error = new Error(`状态接口返回 HTTP ${res.status}`)
+    error.status = res.status
+    throw error
+  }
+  return res.json()
+}

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { cloudboxScreenUrl, getCloudboxState, sendCloudboxInput } from '../api/cloudbox'
+import { cloudboxScreenUrl, getCloudboxState, getCloudboxSystem, sendCloudboxInput } from '../api/cloudbox'
 import { useCloudboxActivity } from '../composables/useCloudboxActivity'
 import { useCloudboxStream } from '../composables/useCloudboxStream'
 
@@ -811,6 +811,100 @@ function onStagePointerLeave() {
   resetHover()
 }
 
+// ---------------------------------------------------------------- 节点状态卡片
+
+/**
+ * 云主机自己的资源指标(CPU/内存/磁盘/负载/网速/在线时长),2 秒一刷。
+ *
+ * <p>只在这张卡片展开时轮询:没人看的时候每 2 秒打一次 /live/system,是白拿云节点的
+ * CPU 换一个没人看的数字。
+ */
+const stats = ref(null)
+const statsError = ref('')
+const showStats = ref(false)
+let statsTimer = null
+let statsBusy = false
+
+async function loadStats() {
+  if (statsBusy) return
+  statsBusy = true
+  try {
+    const data = await getCloudboxSystem()
+    if (data?.supported === false) {
+      statsError.value = '该节点不提供资源指标'
+      stats.value = null
+      stopStats()
+    } else {
+      stats.value = data
+      statsError.value = ''
+    }
+  } catch (e) {
+    // 旧版节点没有这个端点:直接说清楚,不反复重试
+    statsError.value = e?.status === 404 ? '云节点版本较旧,没有状态接口' : (e?.message || '取不到节点状态')
+    if (e?.status === 404) stopStats()
+  } finally {
+    statsBusy = false
+  }
+}
+
+function startStats() {
+  stopStats()
+  void loadStats()
+  statsTimer = setInterval(loadStats, 2000)
+}
+
+function stopStats() {
+  if (statsTimer) clearInterval(statsTimer)
+  statsTimer = null
+}
+
+watch(showStats, on => (on ? startStats() : stopStats()))
+
+// 收起面板/页面切后台:停掉轮询,展开时由 showStats 的 watch 重新拉起
+watch(() => props.visible, visible => {
+  if (!visible) {
+    showStats.value = false
+    stopStats()
+  }
+})
+
+/** 面板上的数字格式:字节、速率、时长都按人眼习惯折一下 */
+function formatBytes(bytes) {
+  if (bytes == null || Number.isNaN(bytes)) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let value = Number(bytes)
+  let i = 0
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024
+    i += 1
+  }
+  return `${value >= 100 || i === 0 ? Math.round(value) : value.toFixed(2)} ${units[i]}`
+}
+
+function formatRate(bytesPerSec) {
+  if (bytesPerSec == null) return '—'
+  return `${formatBytes(bytesPerSec)}/s`
+}
+
+function formatDuration(seconds) {
+  if (seconds == null) return '—'
+  const total = Math.max(0, Math.floor(seconds))
+  const days = Math.floor(total / 86400)
+  const hours = Math.floor((total % 86400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  if (days > 0) return `${days} 天 ${hours} 小时`
+  if (hours > 0) return `${hours} 小时 ${minutes} 分钟`
+  return `${Math.max(1, minutes)} 分钟`
+}
+
+function formatPercent(percent) {
+  return percent == null ? '—' : `${percent.toFixed(2)}%`
+}
+
+function toggleStats() {
+  showStats.value = !showStats.value
+}
+
 // ---------------------------------------------------------------- 全屏
 
 /**
@@ -926,6 +1020,7 @@ function onStagePaste(event) {
 }
 
 onBeforeUnmount(() => {
+  stopStats()
   document.removeEventListener('visibilitychange', onVisibilityChange)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   // 全屏中直接收起面板:不退出的话,浏览器会留着一个已经卸载的全屏元素
@@ -992,6 +1087,18 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="cloudbox__icon"
+          :class="{ 'is-on': showStats }"
+          title="节点状态:CPU / 内存 / 磁盘 / 负载 / 网速 / 在线时长"
+          @click="toggleStats"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19V5M4 19h16"/><path d="M8 16v-5M12 16V8M16 16v-3"/>
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          class="cloudbox__icon"
           :class="{ 'is-on': controlling }"
           :title="controlling ? '正在控制(点击/键盘会转发到云电脑)' : '只看不控(点击不会转发)'"
           @click="controlling = !controlling"
@@ -1043,6 +1150,71 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
+
+    <!-- 节点状态卡片:只在展开时轮询 /live/system(见 loadStats) -->
+    <Transition name="cloudbox-label">
+      <div v-if="showStats" class="cloudbox__stats">
+        <div class="cloudbox__stats-head">
+          <strong>{{ stats?.host?.name || '云节点' }}</strong>
+          <span class="cloudbox__stats-sub">{{ stats?.host?.platform || '' }}</span>
+        </div>
+
+        <p v-if="statsError" class="cloudbox__stats-error">{{ statsError }}</p>
+
+        <template v-else-if="stats">
+          <div class="cloudbox__stats-grid">
+            <div class="cloudbox__stat">
+              <span class="cloudbox__stat-label">CPU</span>
+              <span class="cloudbox__stat-value">{{ formatPercent(stats.cpu?.percent) }}</span>
+              <span class="cloudbox__stat-sub">{{ stats.cpu?.cores }} 核</span>
+              <span class="cloudbox__bar"><i :style="{ width: Math.min(100, stats.cpu?.percent || 0) + '%' }"></i></span>
+            </div>
+            <div class="cloudbox__stat">
+              <span class="cloudbox__stat-label">内存</span>
+              <span class="cloudbox__stat-value">{{ formatPercent(stats.memory?.percent) }}</span>
+              <span class="cloudbox__stat-sub">
+                {{ formatBytes(stats.memory?.usedBytes) }} / {{ formatBytes(stats.memory?.totalBytes) }}
+              </span>
+              <span class="cloudbox__bar"><i :style="{ width: Math.min(100, stats.memory?.percent || 0) + '%' }"></i></span>
+            </div>
+            <div class="cloudbox__stat">
+              <span class="cloudbox__stat-label">磁盘</span>
+              <span class="cloudbox__stat-value">{{ formatPercent(stats.disk?.percent) }}</span>
+              <span class="cloudbox__stat-sub">
+                {{ formatBytes(stats.disk?.usedBytes) }} / {{ formatBytes(stats.disk?.totalBytes) }}
+              </span>
+              <span class="cloudbox__bar"><i :style="{ width: Math.min(100, stats.disk?.percent || 0) + '%' }"></i></span>
+            </div>
+            <div class="cloudbox__stat">
+              <span class="cloudbox__stat-label">负载</span>
+              <span class="cloudbox__stat-value">{{ stats.load?.one ?? '—' }}</span>
+              <span class="cloudbox__stat-sub">
+                {{ stats.load?.five ?? '—' }} / {{ stats.load?.fifteen ?? '—' }}
+              </span>
+            </div>
+          </div>
+
+          <div class="cloudbox__stats-net">
+            <div class="cloudbox__stat">
+              <span class="cloudbox__stat-label">↑ 上行</span>
+              <span class="cloudbox__stat-value is-up">{{ formatRate(stats.network?.rxBytesPerSec) }}</span>
+              <span class="cloudbox__stat-sub">出站 {{ formatBytes(stats.network?.rxBytesTotal) }}</span>
+            </div>
+            <div class="cloudbox__stat">
+              <span class="cloudbox__stat-label">↓ 下行</span>
+              <span class="cloudbox__stat-value is-down">{{ formatRate(stats.network?.txBytesPerSec) }}</span>
+              <span class="cloudbox__stat-sub">入站 {{ formatBytes(stats.network?.txBytesTotal) }}</span>
+            </div>
+            <div class="cloudbox__stat">
+              <span class="cloudbox__stat-label">在线</span>
+              <span class="cloudbox__stat-value">{{ formatDuration(stats.host?.uptimeSeconds) }}</span>
+            </div>
+          </div>
+        </template>
+
+        <p v-else class="cloudbox__stats-error">正在取节点状态…</p>
+      </div>
+    </Transition>
 
     <div
       ref="stageRef"
@@ -1162,6 +1334,7 @@ onBeforeUnmount(() => {
   --cloudbox-human: 245, 158, 11;
   --cloudbox-agent: 37, 99, 235;
 
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -1792,6 +1965,110 @@ onBeforeUnmount(() => {
   box-shadow: 0 4px 14px rgba(15, 23, 42, .14);
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+/* ---- 节点状态卡片(头部「状态」按钮展开):贴着面板右上角盖在画面上 */
+.cloudbox__stats {
+  position: absolute;
+  top: 46px;
+  right: 12px;
+  z-index: 6;
+  width: 320px;
+  max-width: calc(100% - 24px);
+  padding: 12px 14px 10px;
+  border-radius: 12px;
+  background: var(--bg-raised, #ffffff);
+  box-shadow:
+    0 0 0 1px var(--ai-border-2, rgba(30, 64, 175, 0.12)),
+    0 16px 40px -12px rgba(15, 23, 42, .28);
+  font-size: 12px;
+  color: var(--text, #172033);
+}
+
+.cloudbox__stats-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--divider, rgba(30, 64, 175, 0.08));
+
+  strong { font-size: 13px; }
+}
+
+.cloudbox__stats-sub {
+  font-size: 11px;
+  color: var(--text-tertiary, #8291a8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloudbox__stats-error {
+
+  margin: 6px 0;
+  color: var(--text-tertiary, #8291a8);
+}
+
+.cloudbox__stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+}
+
+.cloudbox__stats-net {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px 14px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider, rgba(30, 64, 175, 0.08));
+}
+
+.cloudbox__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cloudbox__stat-label {
+  font-size: 11px;
+  color: var(--text-tertiary, #8291a8);
+}
+
+.cloudbox__stat-value {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+
+  &.is-up { color: #16a34a; }
+  &.is-down { color: #d97706; }
+}
+
+.cloudbox__stat-sub {
+  font-size: 11px;
+  color: var(--text-tertiary, #8291a8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloudbox__bar {
+  display: block;
+  height: 4px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: var(--divider, rgba(30, 64, 175, 0.10));
+  overflow: hidden;
+
+  i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent, #2563eb);
+    transition: width .3s ease;
+  }
 }
 
 .cloudbox__placeholder {

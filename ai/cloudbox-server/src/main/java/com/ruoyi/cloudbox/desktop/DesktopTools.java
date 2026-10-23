@@ -340,10 +340,19 @@ public final class DesktopTools
         {
             String xdotool = requireBinary(props.getDesktop().getXdotoolBin(), "xdotool",
                     "定位浏览器窗口需要 xdotool(apt install xdotool)");
-            String id = firstWindowId(xdotool);
+            String id = bestWindowId(xdotool);
             if (id == null)
             {
                 return null;
+            }
+            // 被最小化的窗口也要能截:map 一下(已映射时是空操作)
+            try
+            {
+                run(List.of(xdotool, "windowmap", id), props.getBrowser().getActionTimeoutMs());
+            }
+            catch (RuntimeException e)
+            {
+                log.debug("映射浏览器窗口失败: {}", e.getMessage());
             }
             String output = run(List.of(xdotool, "getwindowgeometry", "--shell", id),
                     props.getBrowser().getActionTimeoutMs());
@@ -387,37 +396,111 @@ public final class DesktopTools
         }
     }
 
-    /** Chromium 的窗口 id:类名优先,再退到标题(不同发行版的 WM_CLASS 不一样) */
-    private String firstWindowId(String xdotool)
+    /**
+     * Chromium 的「主窗口」id。
+     *
+     * <p><b>不能取第一个</b>:Chromium 会额外开几个辅助窗口(实测有 10x10 和 200x200 的),
+     * `xdotool search` 的顺序也不保证 —— 按第一个取,「窗口」档截出来就是一张 200x200 的碎片,
+     * 点哪儿都对不上。这里按<b>面积最大</b>挑,并且在它被最小化时顺手 map 回来:
+     * 面板要截它,窗口就得是映射状态,否则截到的是它消失后的桌面。
+     */
+    private String bestWindowId(String xdotool)
     {
         List<List<String>> queries = List.of(
-                List.of("search", "--onlyvisible", "--class", "chromium"),
-                List.of("search", "--onlyvisible", "--class", "Chromium"),
-                List.of("search", "--onlyvisible", "--name", "Chromium"));
+                List.of("search", "--class", "chromium"),
+                List.of("search", "--class", "Chromium"),
+                List.of("search", "--name", "Chromium"));
+        String best = null;
+        long bestArea = 0;
         for (List<String> query : queries)
         {
             List<String> command = new ArrayList<>();
             command.add(xdotool);
             command.addAll(query);
+            String output;
             try
             {
-                String output = run(command, props.getBrowser().getActionTimeoutMs());
-                for (String line : output.split("\\R"))
-                {
-                    String id = line.trim();
-                    if (!id.isEmpty() && id.chars().allMatch(Character::isDigit))
-                    {
-                        return id;
-                    }
-                }
+                output = run(command, props.getBrowser().getActionTimeoutMs());
             }
             catch (RuntimeException e)
             {
-                // 这种 DM_CLASS/标题不存在,换下一种
                 log.debug("xdotool {} 失败: {}", query, e.getMessage());
+                continue;
+            }
+            for (String line : output.split("\\R"))
+            {
+                String id = line.trim();
+                if (id.isEmpty() || !id.chars().allMatch(Character::isDigit))
+                {
+                    continue;
+                }
+                int[] rect = geometryOf(xdotool, id);
+                if (rect == null)
+                {
+                    continue;
+                }
+                long area = (long) rect[2] * rect[3];
+                if (area > bestArea)
+                {
+                    bestArea = area;
+                    best = id;
+                }
+            }
+            if (best != null)
+            {
+                break;
             }
         }
-        return null;
+        return best;
+    }
+
+    /** @return {x, y, width, height};取不到返回 null */
+    private int[] geometryOf(String xdotool, String id)
+    {
+        String output;
+        try
+        {
+            output = run(List.of(xdotool, "getwindowgeometry", "--shell", id),
+                    props.getBrowser().getActionTimeoutMs());
+        }
+        catch (RuntimeException e)
+        {
+            return null;
+        }
+        int x = -1;
+        int y = -1;
+        int width = -1;
+        int height = -1;
+        for (String line : output.split("\\R"))
+        {
+            int eq = line.indexOf('=');
+            if (eq <= 0)
+            {
+                continue;
+            }
+            String key = line.substring(0, eq).trim();
+            String value = line.substring(eq + 1).trim();
+            try
+            {
+                switch (key)
+                {
+                    case "X" -> x = Integer.parseInt(value);
+                    case "Y" -> y = Integer.parseInt(value);
+                    case "WIDTH" -> width = Integer.parseInt(value);
+                    case "HEIGHT" -> height = Integer.parseInt(value);
+                    default ->
+                    {
+                        // SCREEN/WINDOW 等字段用不到
+                    }
+                }
+            }
+            catch (NumberFormatException ignored)
+            {
+                // 某个字段解析不了就跳过,宽高拿不到会走下面的 null
+            }
+        }
+        // x/y 可以是负数(窗口比屏幕大、被 WM 摆出屏幕一点),只有宽高才有意义
+        return width <= 0 || height <= 0 ? null : new int[] { x, y, width, height };
     }
 
     /**
