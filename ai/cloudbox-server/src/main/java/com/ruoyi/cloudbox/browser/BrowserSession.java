@@ -41,6 +41,13 @@ public final class BrowserSession
 {
     private static final Logger log = LoggerFactory.getLogger(BrowserSession.class);
 
+    /**
+     * 单次输入派发超过这个耗时,就当成「页面被判为不可见」(见 {@link #wake()})。
+     *
+     * <p>正常派发是个位数毫秒、最小化后是 5 秒,中间空得很,取 800ms 不会误判。
+     */
+    private static final long SLOW_INPUT_WAKE_MS = 800;
+
     private final CdpClient cdp;
     private final CloudboxProperties props;
     private final AiToolProperties aiToolProperties;
@@ -87,6 +94,7 @@ public final class BrowserSession
             throw new ServiceException("缺少 type(click / move / wheel / key / type)");
         }
         ensureReady();
+        long startedAt = System.nanoTime();
         JSONObject out = new JSONObject();
         switch (type)
         {
@@ -194,6 +202,14 @@ public final class BrowserSession
             case "cursor" -> out.put("cursor",
                     cursorAt(requireCoord(args, "x"), requireCoord(args, "y")));
             default -> throw new ServiceException("不支持的输入类型: " + type);
+        }
+        // 自愈:这一次派发慢得反常(窗口刚被最小化/页面被判为隐藏),就地激活一次。
+        // 只在上面的分支没抛异常时才走到这里,所以失败路径不会多付三次 CDP 往返。
+        if ((System.nanoTime() - startedAt) / 1_000_000 > SLOW_INPUT_WAKE_MS)
+        {
+            log.info("输入派发耗时 {}ms,疑似页面被判为不可见,重新激活",
+                    (System.nanoTime() - startedAt) / 1_000_000);
+            wake();
         }
         out.put("status", "ok");
         out.put("type", type);
@@ -845,7 +861,39 @@ public final class BrowserSession
             // 记 Page.enable 所在的连接:设视口途中若又断线重连,代号对不上,下次进来会整套重来
             long generation = cdp.getConnectionGeneration();
             applyViewport();
+            wake();
             readyGeneration = generation;
+        }
+    }
+
+    /**
+     * 让页面处于「有人看着」的状态。
+     *
+     * <p><b>为什么必须做</b>:Chromium 对不可见/最小化的页面会把
+     * {@code Input.dispatchMouseEvent} 的派发拖到几秒之后 —— 实测把云节点上的浏览器窗口
+     * 最小化后,同样一次 {@code mousemove} 从 8ms 变成 5s(点击却不受影响,所以只坏悬停)。
+     * 云节点的窗口常常没人看、被最小化,面板上的跟随于是成了「几秒一动」。
+     *
+     * <p>三件事各管一层:{@code bringToFront} 激活标签页、焦点仿真让页面自己认为有焦点、
+     * {@code setWebLifecycleState(active)} 阻止被冻结。窗口最小化时 bringToFront 未必
+     * 还原得了窗口,但页面侧这三层已经足够让派发不再等帧。失败不影响后续操作。
+     */
+    public void wake()
+    {
+        long timeout = props.getBrowser().getActionTimeoutMs();
+        try
+        {
+            cdp.send("Page.bringToFront", new JSONObject(), timeout);
+            JSONObject focus = new JSONObject();
+            focus.put("enabled", true);
+            cdp.send("Emulation.setFocusEmulationEnabled", focus, timeout);
+            JSONObject state = new JSONObject();
+            state.put("state", "active");
+            cdp.send("Page.setWebLifecycleState", state, timeout);
+        }
+        catch (RuntimeException e)
+        {
+            log.debug("激活页面失败(不影响操作): {}", e.getMessage());
         }
     }
 

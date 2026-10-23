@@ -186,6 +186,11 @@ mysql ... < sql/patches/ai_cloudbox_server_demo.sql
   后退/前进不能发 `Alt+←`:CDP 的按键只到渲染进程,到不了浏览器自己的快捷键。
 - **桌面档的按下/抬起/滚轮先移到 (x,y)**:xdotool 的 mousedown/mouseup/click 落在
   「鼠标此刻所在处」,不先移过去,面板上点哪儿都会按在鼠标上一次停留的地方。
+- **接上先 `wake()` 一次,否则悬停会变成「几秒一动」**:Chromium 对不可见/最小化的页面会把
+  `Input.dispatchMouseEvent` 的派发拖到几秒之后(实测最小化后一次 `mousemove` 从 8ms 变成
+  5s,点击却不受影响,所以只坏悬停/拖动)。`BrowserSession.wake()` 在连上时发
+  `Page.bringToFront` + `Emulation.setFocusEmulationEnabled` + `Page.setWebLifecycleState(active)`;
+  另外单次派发超过 800ms 会就地再激活一次(窗口在使用中被最小化的情形)。
 - **出错时回 400 + `{"error": "中文原因"}`**(`LiveErrorAdvice`),面板底栏直接显示。
 
 `source=desktop` 时走 xdotool(X11 原生界面),否则走 CDP。坐标一律按**视口像素**,
