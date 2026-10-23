@@ -372,7 +372,9 @@ public final class DesktopTools
                     }
                 }
             }
-            if (x < 0 || y < 0 || width <= 0 || height <= 0)
+            // x/y 可以是负数:窗口常常比屏幕大、或者被 WM 摆到屏幕外一点
+            // (这台节点就是 -4,27),拿它们做偏移没问题,截屏侧会夹到可见范围
+            if (width <= 0 || height <= 0)
             {
                 return null;
             }
