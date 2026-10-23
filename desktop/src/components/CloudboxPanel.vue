@@ -441,18 +441,21 @@ let inputChain = Promise.resolve()
 /**
  * @param payload 输入事件
  * @param options.quiet 失败时不在底栏报错(调用方自己处理,如右键探测旧版云节点)
+ * @param options.track 算不算「一次操作」:算的话刷新一帧、把画面切到活跃期。
+ *        悬停移动不算 —— 鼠标在画面上划过去不改变页面,不该让画面跟着抖,也不该
+ *        让 agent 的动作被自己的手盖掉(见 FRAME_HOLD_MAX_MS)。
  * @returns 云节点的返回体;失败为 null —— 永不 reject,调用方可以直接 void
  */
-function send(payload, { quiet = false } = {}) {
+function send(payload, { quiet = false, track = true } = {}) {
   if (!controlling.value || !online.value) return Promise.resolve(null)
-  markActivity()
+  if (track) markActivity()
   // 带上 source:服务端据此决定走 CDP(浏览器)还是 xdotool(桌面)
   const body = { ...payload, source: source.value }
   const task = inputChain.then(() => sendCloudboxInput(body))
   inputChain = task.catch(() => {})
   return task.then(
     result => {
-      refreshSoon()
+      if (track) refreshSoon()
       return result
     },
     e => {
@@ -461,6 +464,160 @@ function send(payload, { quiet = false } = {}) {
     }
   )
 }
+
+// ---------------------------------------------------------------- 悬停(没按下时的移动)
+
+/**
+ * 没按下时的移动也必须发给云电脑,否则页面「不是活的」。
+ *
+ * <p>不发的后果:CSS {@code :hover} 不触发、链接不变手型、悬停才展开的菜单永远出不来、
+ * 输入框上不出现文字光标 —— 人看到的就是一张会动的图,鼠标在上面划,手感正是
+ * 「在网页外面操作」。成熟实现都是每次移动都发,只在发送侧节流:
+ * noVNC({@code rfb.js} 的 {@code _handleMouseMove},17ms 一次、定时器合并到最新位置)与
+ * Guacamole({@code Mouse.js} 的 {@code mousemove} → {@code sendMouseState},按下与否都发)。
+ *
+ * <p>我们的链路是「一次移动一个 HTTP 往返」(ZeroTier 上百毫秒),60Hz 原样发只会越积越多,
+ * 松手之后指针还在追刚才的位置。所以同一时刻只允许一个在途请求,期间只记最新位置,
+ * 回来再补最新那一个 —— 中间的点本来就没人看得见。
+ */
+const HOVER_INTERVAL_MS = { browser: 50, desktop: 150 }
+
+let hoverTimer = null
+let hoverInFlight = false
+/** 在途期间的新位置:只留最新一个 */
+let hoverPending = null
+let lastHoverSentAt = 0
+let lastHoverPoint = { x: -1, y: -1 }
+/** 悬停连续失败(agent 正握着控制权、链路断了)时先停一会儿,别 20Hz 地撞同一个错误 */
+let hoverBackoffUntil = 0
+/**
+ * 悬停这条路本身太慢(实测云节点上一次 mouseMoved 要 2~5 秒)时直接放弃一段时间。
+ *
+ * <p>两个原因:一是这么慢的跟随没有意义(指针每 5 秒跳一下,比不跟还乱);二是悬停与点击
+ * 共用一条输入队列(顺序不能乱),一个在途 5 秒的悬停会把紧跟其后的点击一起堵住 ——
+ * 本来只是"悬停不好用",不能变成"点击也不好用"。点击本身通常快得多(按下/抬起 0.4 秒),
+ * 所以这个判断按悬停自己的往返算,不按点击算。
+ */
+const HOVER_MAX_RTT_MS = 800
+let slowLinkUntil = 0
+
+function hoverTo(event) {
+  if (!controlling.value || !online.value || paused.value) return
+  if (Date.now() < hoverBackoffUntil || Date.now() < slowLinkUntil) return
+  if (!insideScreen(event)) {
+    resetHover()
+    return
+  }
+  const point = toViewport(event)
+  if (!point) return
+  if (point.x === lastHoverPoint.x && point.y === lastHoverPoint.y) return
+  lastHoverPoint = point
+  hoverPending = point
+  if (hoverInFlight || hoverTimer) return
+  // 桌面档每个事件都要 fork 一次 xdotool --sync,发太快是在给云节点添堵
+  const gap = HOVER_INTERVAL_MS[source.value] ?? HOVER_INTERVAL_MS.browser
+  hoverTimer = setTimeout(flushHover, Math.max(0, lastHoverSentAt + gap - Date.now()))
+}
+
+function flushHover() {
+  hoverTimer = null
+  if (!hoverPending || hoverInFlight) return
+  const point = hoverPending
+  hoverPending = null
+  hoverInFlight = true
+  lastHoverSentAt = Date.now()
+  // buttons 0 + mousemove:与拖动走同一个类型,服务端按「没按着」派发 CDP mouseMoved。
+  // 拖动只改 buttons 掩码,不多造一个类型 —— 旧版云节点也认。
+  const startedAt = Date.now()
+  void send(
+    { type: 'mousemove', x: point.x, y: point.y, buttons: 0 },
+    { track: false, quiet: true }
+  )
+    .then(result => {
+      if (!result) hoverBackoffUntil = Date.now() + 1500
+    })
+    .finally(() => {
+      // 慢到这种程度就别跟了:见 HOVER_MAX_RTT_MS(一分钟后自动再试,节点可能已经缓过来)
+      if (Date.now() - startedAt > HOVER_MAX_RTT_MS) slowLinkUntil = Date.now() + 60_000
+      hoverInFlight = false
+      if (hoverPending && !hoverTimer) hoverTimer = setTimeout(flushHover, 0)
+    })
+  scheduleCursorProbe(point)
+}
+
+/**
+ * 清掉还没发出去的悬停:按下/抬起要立刻生效。
+ *
+ * <p>顺序不能反 —— 一个「没按着」的移动落在 mousedown 之后,页面会当成松手,
+ * 拖动、双击全都散架(输入队列是串行的,在途的那个本来就排在按下之前,不用管)。
+ */
+function resetHover() {
+  cancelPendingHover()
+  lastHoverPoint = { x: -1, y: -1 }
+  if (cursorProbeTimer) clearTimeout(cursorProbeTimer)
+  cursorProbeTimer = null
+  stageCursor.value = ''
+}
+
+/** 只撤掉「还没发出去」的那个悬停,光标形状与探测不动(按下之后还要继续用) */
+function cancelPendingHover() {
+  if (hoverTimer) clearTimeout(hoverTimer)
+  hoverTimer = null
+  hoverPending = null
+}
+
+/**
+ * 本机光标形状跟随云电脑页面(链接变手型、正文变竖线)。
+ *
+ * <p>截屏里没有鼠标指针(CDP screencast 不含光标,scrot 也没开 -p),所以「鼠标下面是什么」
+ * 只能靠这个提示。Guacamole 是让服务端把光标图整张推下来,我们只需要形状 —— 问一次
+ * 「这个点上的元素 cursor 是什么」就够,便宜得多。
+ *
+ * <p>只在指针停下来 120ms 后探一次:每移动一格就问一次,是拿一条 HTTP 往返换一个
+ * 肉眼还没看清就已经过期的答案。
+ */
+const CURSOR_KEYWORDS = new Set([
+  'auto', 'default', 'none', 'context-menu', 'help', 'pointer', 'progress', 'wait',
+  'cell', 'crosshair', 'text', 'vertical-text', 'alias', 'copy', 'move', 'no-drop',
+  'not-allowed', 'grab', 'grabbing', 'all-scroll', 'col-resize', 'row-resize',
+  'n-resize', 'e-resize', 's-resize', 'w-resize', 'ne-resize', 'nw-resize',
+  'se-resize', 'sw-resize', 'ew-resize', 'ns-resize', 'nesw-resize', 'nwse-resize',
+  'zoom-in', 'zoom-out'
+])
+
+const stageCursor = ref('')
+let cursorProbeTimer = null
+/** 旧版云节点不认 cursor 类型:探一次就关掉,别每次悬停都换一条报错 */
+let cursorProbeOff = false
+
+function scheduleCursorProbe(point) {
+  if (source.value !== 'browser' || cursorProbeOff || !controlling.value) return
+  if (cursorProbeTimer) clearTimeout(cursorProbeTimer)
+  cursorProbeTimer = setTimeout(() => {
+    cursorProbeTimer = null
+    void probeCursor(point)
+  }, 120)
+}
+
+async function probeCursor(point) {
+  if (cursorProbeOff || !controlling.value || !online.value || source.value !== 'browser') return
+  try {
+    const result = await sendCloudboxInput({
+      type: 'cursor',
+      x: point.x,
+      y: point.y,
+      source: source.value
+    })
+    // 只认关键字:页面可以写 cursor: url(远程地址),照搬等于替它去拉一张图
+    const cursor = String(result?.cursor || '').trim().toLowerCase()
+    stageCursor.value = CURSOR_KEYWORDS.has(cursor) ? cursor : ''
+  } catch (e) {
+    if (e?.status === 400 || e?.status === 404) cursorProbeOff = true
+  }
+}
+
+// 关掉控制 / 暂停 / 切档:悬停立刻停,光标形状交回面板(否则会停在「手型」上不动)
+watch([controlling, paused, source], () => resetHover())
 
 /**
  * 画面盒子在屏幕上的位置。
@@ -533,6 +690,9 @@ function onPointerDown(event) {
   const point = toViewport(event)
   if (!point) return
 
+  // 排着的悬停先撤掉:一个 buttons=0 的移动落到 mousedown 之后,页面会当成松手
+  cancelPendingHover()
+
   event.preventDefault()
   // preventScroll:聚焦不能顺手把侧栏滚一下,否则每次点击画面都会"跳"
   stageRef.value?.focus?.({ preventScroll: true })
@@ -576,7 +736,11 @@ function onPointerDown(event) {
 }
 
 function onPointerMove(event) {
-  if (!pointer || event.pointerId !== pointer.id) return
+  if (!pointer || event.pointerId !== pointer.id) {
+    // 没按下:位置照样要送,否则页面里的 :hover / 光标形状 / 悬停菜单全是死的(见 hoverTo)
+    hoverTo(event)
+    return
+  }
   const point = toViewport(event)
   if (!point) return
 
@@ -604,6 +768,7 @@ function onPointerMove(event) {
 
 function onPointerUp(event) {
   if (!pointer || event.pointerId !== pointer.id) return
+  cancelPendingHover()
   const point = toViewport(event) || { x: pointer.lastX, y: pointer.lastY }
 
   // 拖动收尾:先把最后一段位移送出去,再抬起 —— 否则拖放的落点是上一次节流的位置
@@ -636,6 +801,12 @@ function onPointerUp(event) {
 function onStageContextMenu(event) {
   // 右键已在 pointerdown 里处理,这里只挡掉本机浏览器自己的菜单
   event.preventDefault()
+}
+
+/** 指针离开画面:悬停停掉,光标形状交回面板(拖拽中被捕获时不算离开) */
+function onStagePointerLeave() {
+  if (pointer) return
+  resetHover()
 }
 
 // ---------------------------------------------------------------- 右键菜单(浏览器档)
@@ -1002,11 +1173,13 @@ onBeforeUnmount(() => {
       ref="stageRef"
       class="cloudbox__stage"
       :class="{ 'is-controlling': controlling && online }"
+      :style="stageCursor ? { cursor: stageCursor } : null"
       tabindex="0"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
       @pointercancel="onPointerUp"
+      @pointerleave="onStagePointerLeave"
       @contextmenu="onStageContextMenu"
       @dragstart.prevent
       @wheel="onStageWheel"
@@ -1323,8 +1496,12 @@ onBeforeUnmount(() => {
   /* 触摸/触控笔拖动时不要滚页面 —— 拖动是要发给云电脑的 */
   touch-action: none;
 
-  /* 控制中给个十字光标:明确"点这里等于点云电脑" */
-  &.is-controlling { cursor: crosshair; }
+  /*
+   * 光标:不再用十字。十字与「跟随云电脑页面」互斥 —— 悬停探测会按页面元素把这里换成
+   * 手型/竖线/箭头(见 stageCursor),十字会把这份唯一的「鼠标下面是啥」线索盖掉。
+   * 「正在控制」这件事交给那圈旋转的琥珀色光环,比换光标更显眼,也不挡页面语义。
+   */
+  &.is-controlling { cursor: default; }
   &.is-controlling:focus-visible { box-shadow: inset 0 0 0 2px var(--accent, #2563eb); }
 }
 

@@ -156,4 +156,42 @@ class BrowserSessionInputTest
         assertEquals("", out.getString("text"));
         assertFalse(out.containsKey("error"));
     }
+
+    /**
+     * 悬停(没按下)也走 mousemove:buttons=0 时必须派发成 mouseMoved + button=none,
+     * 否则页面会把这次移动当成「按着左键在拖」,悬停一变拖选。
+     */
+    @Test
+    void hoverMoveDispatchesMouseMovedWithoutButtons()
+    {
+        JSONObject args = input("mousemove", 320, 240);
+        args.put("buttons", 0);
+
+        session.input(args);
+
+        ArgumentCaptor<JSONObject> event = ArgumentCaptor.forClass(JSONObject.class);
+        verify(cdp).send(eq("Input.dispatchMouseEvent"), event.capture(), anyLong());
+        assertEquals("mouseMoved", event.getValue().getString("type"));
+        assertEquals("none", event.getValue().getString("button"));
+        assertEquals(0, event.getValue().getIntValue("buttons"));
+        assertEquals(320, event.getValue().getIntValue("x"));
+        assertEquals(240, event.getValue().getIntValue("y"));
+    }
+
+    /** 面板靠它把本机光标换成手型/竖线:只回形状字符串,不回 url() */
+    @Test
+    void cursorReportsComputedCursorStyleAtPoint()
+    {
+        when(cdp.evaluate(contains("elementFromPoint"), anyLong())).thenReturn("pointer");
+
+        assertEquals("pointer", session.input(input("cursor", 10, 20)).getString("cursor"));
+    }
+
+    @Test
+    void cursorWithoutElementFallsBackToDefault()
+    {
+        when(cdp.evaluate(contains("elementFromPoint"), anyLong())).thenReturn(null);
+
+        assertEquals("default", session.input(input("cursor", 10, 20)).getString("cursor"));
+    }
 }

@@ -161,14 +161,24 @@ mysql ... < sql/patches/ai_cloudbox_server_demo.sql
 ```json
 {"type":"click","x":100,"y":200,"button":"left","source":"browser"}
 {"type":"mousedown|mousemove|mouseup","x":..,"y":..,"buttons":1}
+{"type":"mousemove","x":..,"y":..,"buttons":0}  // 悬停:没按下也要发,页面 :hover / 光标形状才活
 {"type":"wheel","deltaY":240}
 {"type":"key","key":"Control+a"}
 {"type":"type","text":"要输入的文字"}
 {"type":"contextmenu","x":..,"y":..}          // 仅浏览器档,返回 {pageMenu: bool}
 {"type":"back|forward|reload"}               // 仅浏览器档,走导航历史 / Page.reload
 {"type":"copy"}                              // 仅浏览器档,返回 {text: 选中的文字}
+{"type":"cursor","x":..,"y":..}               // 仅浏览器档,返回 {cursor: "pointer"} 等关键字
 ```
 
+- **悬停必须发,而且要合并**:面板没按下时也在发 `mousemove`(buttons=0),否则 CSS `:hover`、
+  链接手型、悬停展开的菜单全都是死的,手感就是「在一块会动的图上划鼠标」。发送侧同一时刻
+  只允许一个在途请求,期间只保留最新位置(noVNC 的 `_handleMouseMove`、Guacamole 的
+  `Mouse.js` 也是每次移动都发,只在发送侧节流)。
+- **光标形状靠 `cursor` 类型问**:CDP screencast 的帧里**不含鼠标指针**(scrot 也没开 `-p`),
+  所以「鼠标下面是什么」只能由面板把本机光标换成页面元素的计算样式(手型/竖线/箭头)。
+  面板只在指针停 120ms 后探一次,且只认白名单关键字(不认 `url(...)`,免得替页面发外链请求);
+  旧版节点回 400 时面板自动关掉这条探测。
 - **浏览器档的右键为什么单独一个类型**:Chromium 的原生右键菜单是独立窗口,浏览器档的画面
   (页面截图)拍不到它,而且 CDP 模拟的输入关不掉 —— 会一直挂在云电脑屏幕上。`contextmenu`
   把右键交给页面,但在 window 上挂一次性监听:页面自己处理了(自定义菜单画在 DOM 里)就返回

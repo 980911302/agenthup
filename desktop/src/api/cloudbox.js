@@ -97,7 +97,7 @@ export function cloudboxScreenUrl(source = 'browser') {
  * `<img>` 上拿到的坐标是屏幕像素,这里不动它 —— 换算成视口像素是调用方的事
  * (只有面板知道自己把画面缩放到了多大)。
  *
- * @param {{type: string}} payload type: click | move | wheel | key | type
+ * @param {{type: string}} payload type: click | move | mousemove | wheel | key | type | cursor
  */
 export async function sendCloudboxInput(payload) {
   const res = await fetch(`${BASE}/live/input`, {
@@ -114,7 +114,10 @@ export async function sendCloudboxInput(payload) {
     } catch {
       // 正文不是 JSON(代理挂了),保留状态码
     }
-    throw new Error(detail)
+    const error = new Error(detail)
+    // 带上状态码:面板据此区分「旧版节点不认这个类型(400)」与「一时没送到」
+    error.status = res.status
+    throw error
   }
   return res.json()
 }

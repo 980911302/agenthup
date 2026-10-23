@@ -189,6 +189,10 @@ public final class BrowserSession
             case "forward" -> history(1);
             case "reload" -> cdp.send("Page.reload", new JSONObject(), props.getBrowser().getActionTimeoutMs());
             case "copy" -> out.put("text", selectedText());
+            // 面板悬停时问一句「这个点上是什么光标」:截屏里没有鼠标指针(CDP 的
+            // screencast 不带光标),链接变手型、正文变竖线只能靠这个字段告诉人。
+            case "cursor" -> out.put("cursor",
+                    cursorAt(requireCoord(args, "x"), requireCoord(args, "y")));
             default -> throw new ServiceException("不支持的输入类型: " + type);
         }
         out.put("status", "ok");
@@ -439,6 +443,21 @@ public final class BrowserSession
             event.put("clickCount", clickCount);
         }
         cdp.send("Input.dispatchMouseEvent", event, props.getBrowser().getActionTimeoutMs());
+    }
+
+    /**
+     * 视口某点上的光标形状(元素计算样式里的 {@code cursor})。
+     *
+     * <p>只回关键字那一档:页面可以写 {@code cursor: url(远端地址)},照搬等于替它发一条
+     * 外链请求,面板侧也会再过滤一次。点上没有元素(视口外)按 default。
+     */
+    private String cursorAt(int x, int y)
+    {
+        String js = "(() => { const el = document.elementFromPoint(" + x + ", " + y + ");"
+                + " if (!el) return 'default';"
+                + " return getComputedStyle(el).cursor || 'default'; })()";
+        Object raw = cdp.evaluate(js, props.getBrowser().getActionTimeoutMs());
+        return raw == null ? "default" : String.valueOf(raw);
     }
 
     private static int buttonsOf(String button)
