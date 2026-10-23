@@ -17,7 +17,7 @@ import { useCloudboxStream } from '../composables/useCloudboxStream'
  *     推流的连接一直有数据,这几样都省了;
  *   - 状态 5 秒一次(在线/URL/标题),变化没那么快,没必要每帧都打;
  *   - agent 动作流 0.7 秒一次(纯内存端点),驱动画面上的光标动画,见 useCloudboxActivity。
- * 面板不可见、暂停或页面在后台时全部停下 —— 没人看还每 2 秒截一张,云节点 CPU 白烧。
+ * 面板不可见、页面在后台时全部停下 —— 没人看还每 2 秒截一张,云节点 CPU 白烧。
  *
  * 交互的坐标换算在前端做:云节点只知道视口是 1280x800,不知道面板把画面缩成了多大。
  * 所以每次点击都要按画面盒子的实际显示尺寸折算,否则窄侧栏里点哪儿都偏。
@@ -58,7 +58,6 @@ const FRAME_HOLD_MAX_MS = 1000
  *   desktop = 整块屏幕(scrot + xdotool),给需要看整个桌面(别的窗口、原生弹窗)的场合。
  */
 const source = ref('window')      // window | browser | desktop
-const paused = ref(false)
 /** document.hidden 的响应式镜像:实时流要跟着它断开/重连(后台标签页里没人看) */
 const pageHidden = ref(typeof document !== 'undefined' && document.hidden)
 /**
@@ -155,7 +154,7 @@ const staleText = computed(() => stateError.value || '画面暂时取不到,正�
 const activity = useCloudboxActivity({
   source: () => source.value,
   space: () => viewport.value,
-  active: () => props.visible && !paused.value && !document.hidden,
+  active: () => props.visible && !document.hidden,
   onAction: () => {
     lastActivityAt = Date.now()
     // 实时流不压帧(见 FRAME_HOLD_MAX_MS):压了也换不回因果,只会让画面在 agent 最忙时卡住
@@ -177,8 +176,8 @@ const { cursor, effects, label: activityLabel } = activity
  */
 const stream = useCloudboxStream({ onFrame: onStreamFrame })
 const streamLive = computed(() => source.value === 'browser' && stream.status.value === 'live')
-/** 没人看(收起、暂停、后台、切到桌面档)就断开:云节点要等连接断了才停 screencast */
-const streamWanted = computed(() => props.visible && !paused.value && !pageHidden.value
+/** 没人看(收起、后台、切到别的档)就断开:云节点要等连接断了才停 screencast */
+const streamWanted = computed(() => props.visible && !pageHidden.value
   && source.value === 'browser')
 
 watch(streamWanted, wanted => (wanted ? stream.start() : stream.stop()), { immediate: true })
@@ -213,7 +212,7 @@ async function presentStreamFrames() {
         URL.revokeObjectURL(url)
         continue
       }
-      // 解码途中流停了(暂停、切档):这张不要,画面停在停下的那一刻
+      // 解码途中流停了(收起、切档):这张不要,画面停在停下的那一刻
       if (!streamLive.value) {
         URL.revokeObjectURL(url)
         continue
@@ -255,8 +254,8 @@ function scheduleFrame(delay = frameDelay()) {
 
 function tickFrame() {
   frameTimer = null
-  // 暂停/后台时不排下一帧:恢复时由 watch(paused) / visibilitychange 重新拉起
-  if (!props.visible || paused.value || document.hidden) return
+  // 面板收起/页面在后台时不排下一帧:恢复时由 visibilitychange 重新拉起
+  if (!props.visible || document.hidden) return
   // 实时流在推:不轮询。流一断,watch(streamLive) 会把轮询重新拉起来
   if (streamLive.value) return
   const hold = holdFramesUntil - Date.now()
@@ -303,7 +302,7 @@ function settleFrame(src, apply) {
     scheduleFrame(0)
     return
   }
-  if (props.visible && !paused.value) scheduleFrame()
+  if (props.visible) scheduleFrame()
 }
 
 /** 尽快取一帧(操作之后看结果);正在取就排在它后面。流在推的时候结果自己会来 */
@@ -317,7 +316,7 @@ function refreshSoon(delay = 120) {
 }
 
 /**
- * 「立即刷新」按钮:绕过调度直接取,暂停时也能手动点一下看最新一帧。
+ * 「立即刷新」按钮:绕过调度直接取一帧(画面看着卡住时手动救一下)。
  * 流在推时改为重连一次 —— 画面看着卡住时,人能手动救一下。
  */
 function refreshNow() {
@@ -365,7 +364,7 @@ function startLoops() {
   loadFrame()
   void refreshState()
   stateTimer = setInterval(() => {
-    if (!paused.value && !document.hidden) void refreshState()
+    if (!document.hidden) void refreshState()
   }, STATE_MS)
   activity.start()
 }
@@ -383,17 +382,6 @@ watch(() => props.visible, visible => {
   else stopLoops()
 }, { immediate: true })
 
-watch(paused, isPaused => {
-  if (isPaused) {
-    if (frameTimer) clearTimeout(frameTimer)
-    frameTimer = null
-    activity.stop()
-    return
-  }
-  refreshSoon(0)
-  void refreshState()
-  activity.start()
-})
 
 watch(source, () => {
   // 另一路画面的宽高比和坐标系都不同:旧图、光标、涟漪一并清掉,等新的一帧
@@ -432,7 +420,7 @@ function onVisibilityChange() {
   } else {
     pageHidden.value = false
   }
-  if (document.hidden || !props.visible || paused.value) return
+  if (document.hidden || !props.visible) return
   refreshSoon(0)
   void refreshState()
   activity.start()
@@ -527,7 +515,7 @@ const HOVER_MAX_RTT_MS = 800
 let slowLinkUntil = 0
 
 function hoverTo(event) {
-  if (!controlling.value || !online.value || paused.value) return
+  if (!controlling.value || !online.value) return
   if (Date.now() < hoverBackoffUntil || Date.now() < slowLinkUntil) return
   if (!insideScreen(event)) {
     resetHover()
@@ -641,8 +629,8 @@ async function probeCursor(point) {
   }
 }
 
-// 关掉控制 / 暂停 / 切档:悬停立刻停,光标形状交回面板(否则会停在「手型」上不动)
-watch([controlling, paused, source], () => resetHover())
+// 关掉控制 / 切档:悬停立刻停,光标形状交回面板(否则会停在「手型」上不动)
+watch([controlling, source], () => resetHover())
 
 /**
  * 画面盒子在屏幕上的位置。
@@ -1105,20 +1093,6 @@ onBeforeUnmount(() => {
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 3l7.5 17 2.4-6.6 6.6-2.4z"/>
-          </svg>
-        </button>
-
-        <button
-          type="button"
-          class="cloudbox__icon"
-          :title="paused ? '继续刷新' : '暂停刷新'"
-          @click="paused = !paused"
-        >
-          <svg v-if="!paused" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-            <path d="M9 5v14M15 5v14"/>
-          </svg>
-          <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
-            <path d="M7 4.5v15l12-7.5z"/>
           </svg>
         </button>
 
