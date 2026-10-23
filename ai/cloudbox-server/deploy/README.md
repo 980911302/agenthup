@@ -43,6 +43,26 @@ ssh <node> 'sudo mv /tmp/*.service /etc/systemd/system/ && \
             sudo systemctl enable --now tool-mcp-server cloudbox-server cloudbox-chromium'
 ```
 
+## 把虚拟屏撑到窗口大小(面板「窗口」档的前提)
+
+`/live/screen?source=window` 截的是浏览器窗口,而 Xvnc 给的虚拟屏默认往往比窗口小
+(现网那台:屏 900x620、窗口 1280x800)—— 窗口被裁掉一截,面板里只能看到左上角,
+右键菜单也可能落在屏幕外。
+
+```bash
+scp ai/cloudbox-server/deploy/fit-window.sh <node>:/data/home/cloudbox/
+ssh <node> 'chmod +x /data/home/cloudbox/fit-window.sh'
+scp ai/cloudbox-server/deploy/systemd/cloudbox-chromium.service.d-10-fit-window.conf \
+    <node>:/tmp/10-fit-window.conf
+ssh <node> 'sudo mkdir -p /etc/systemd/system/cloudbox-chromium.service.d && \
+            sudo mv /tmp/10-fit-window.conf /etc/systemd/system/cloudbox-chromium.service.d/ && \
+            sudo systemctl daemon-reload && sudo systemctl restart cloudbox-chromium'
+```
+
+脚本做的事:`xrandr --output VNC-0 --mode 1280x800`(模式名/输出名按节点实际情况改),
+再把 Chromium 窗口摆到 (0,0)、尺寸 1280x773(留出上方 27px 的 WM 标题条)。
+装完 `curl <node>:8091/live/state`,里面的 `window.width/height` 应该就是 1280x773。
+
 ## 验证
 
 ```bash
