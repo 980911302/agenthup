@@ -152,7 +152,7 @@ mysql ... < sql/patches/ai_cloudbox_server_demo.sql
 | 端点 | 说明 |
 |---|---|
 | `GET /live/state` | 浏览器是否在线、当前 URL/标题、视口与桌面分辨率 |
-| `GET /live/screen?source=browser\|desktop` | 一帧画面(JPEG/PNG,`no-store`) |
+| `GET /live/screen?source=browser\|window\|desktop` | 一帧画面(JPEG/PNG,`no-store`) |
 | `GET /live/activity?after=<seq>` | agent 最近的动作(落点/按键/滚动/导航…),面板据此画光标动画 |
 | `POST /live/input` | 把人的一次操作转成云电脑上的输入 |
 
@@ -171,6 +171,19 @@ mysql ... < sql/patches/ai_cloudbox_server_demo.sql
 {"type":"cursor","x":..,"y":..}               // 仅浏览器档,返回 {cursor: "pointer"} 等关键字
 ```
 
+`source` 三档(与 `/live/screen` 对应):
+
+| source | 画面 | 输入 | 适用 |
+|---|---|---|---|
+| `window` | 浏览器窗口的 X11 区域截图(含标签栏/地址栏/原生菜单) | xdotool,坐标以窗口左上角为原点,服务端加窗口偏移 | **默认**:右键是 Chromium 的真右键,能选文字 |
+| `browser` | CDP screencast,只有网页内容 | CDP `Input.dispatchMouseEvent` | 最快,但浏览器自己的 UI 与原生菜单不在画面里 |
+| `desktop` | 整块屏幕 | xdotool,屏幕坐标 | 要看别的窗口 / 原生弹窗 |
+
+`window` 档的窗口矩形由 `xdotool search --class chromium` + `getwindowgeometry` 取,
+`/live/state` 的 `window` 字段里给面板(`enabled=false` 表示找不到窗口,面板据此退回 `browser`)。
+截屏用「整屏 + `scrot -a` 区域裁剪」而不是 `scrot -u`:原生右键菜单是独立弹层,
+按窗口截会漏掉它 —— 而这一档存在的理由就是它。
+
 - **悬停必须发,而且要合并**:面板没按下时也在发 `mousemove`(buttons=0),否则 CSS `:hover`、
   链接手型、悬停展开的菜单全都是死的,手感就是「在一块会动的图上划鼠标」。发送侧同一时刻
   只允许一个在途请求,期间只保留最新位置(noVNC 的 `_handleMouseMove`、Guacamole 的
@@ -179,11 +192,12 @@ mysql ... < sql/patches/ai_cloudbox_server_demo.sql
   所以「鼠标下面是什么」只能由面板把本机光标换成页面元素的计算样式(手型/竖线/箭头)。
   面板只在指针停 120ms 后探一次,且只认白名单关键字(不认 `url(...)`,免得替页面发外链请求);
   旧版节点回 400 时面板自动关掉这条探测。
-- **浏览器档的右键为什么单独一个类型**:Chromium 的原生右键菜单是独立窗口,浏览器档的画面
-  (页面截图)拍不到它,而且 CDP 模拟的输入关不掉 —— 会一直挂在云电脑屏幕上。`contextmenu`
-  把右键交给页面,但在 window 上挂一次性监听:页面自己处理了(自定义菜单画在 DOM 里)就返回
-  `pageMenu=true`;没处理就拦下原生菜单,由面板画自己的菜单(后退/前进/刷新/复制/粘贴/全选)。
-  后退/前进不能发 `Alt+←`:CDP 的按键只到渲染进程,到不了浏览器自己的快捷键。
+- **右键就用真右键**:面板不再自绘菜单。`window` 档下右键走 xdotool,Chromium 的原生菜单
+  直接出现在画面里;`contextmenu` 这个类型只为兼容旧面板保留(旧面板用它探测页面有没有
+  自己的菜单),新面板不再发它。
+- **别给 xdotool 加 `--sync`**:原生菜单一开就抓住指针,之后的 warp 被重定向,`--sync`
+  会一直等到超时 —— 面板上表现成「右键之后鼠标卡住、菜单项点不动」。X 请求本身保序,
+  同一个 xdotool 进程里 move 在前、按键在后就够。
 - **桌面档的按下/抬起/滚轮先移到 (x,y)**:xdotool 的 mousedown/mouseup/click 落在
   「鼠标此刻所在处」,不先移过去,面板上点哪儿都会按在鼠标上一次停留的地方。
 - **接上先 `wake()` 一次,否则悬停会变成「几秒一动」**:Chromium 对不可见/最小化的页面会把

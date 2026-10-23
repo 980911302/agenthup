@@ -80,6 +80,7 @@ public class LiveViewController
     {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("browser", describeBrowser());
+        out.put("window", describeWindow());
         out.put("desktop", describeDesktop());
         out.put("stream", describeStream());
         return out;
@@ -185,6 +186,10 @@ public class LiveViewController
             {
                 bytes = desktopTools.screenshotBytes();
             }
+            else if ("window".equalsIgnoreCase(source))
+            {
+                bytes = desktopTools.windowBytes();
+            }
             else
             {
                 bytes = browserSession.capture("jpeg", false, 72);
@@ -202,8 +207,8 @@ public class LiveViewController
         return ResponseEntity.ok()
                 // 实时画面绝不能进任何缓存层,否则面板看起来"卡住不动"
                 .cacheControl(CacheControl.noStore())
-                .contentType("desktop".equalsIgnoreCase(source)
-                        ? MediaType.IMAGE_PNG : MediaType.IMAGE_JPEG)
+                .contentType("browser".equalsIgnoreCase(source)
+                        ? MediaType.IMAGE_JPEG : MediaType.IMAGE_PNG)
                 .body(bytes);
     }
 
@@ -226,7 +231,41 @@ public class LiveViewController
         {
             return desktopTools.input(args);
         }
+        // 窗口档同理,只是坐标以浏览器窗口左上角为原点,由 DesktopTools 加上窗口偏移
+        if ("window".equalsIgnoreCase(args.getString("source"))
+                && props.getDesktop().isEnabled())
+        {
+            return desktopTools.inputWindow(args);
+        }
         return browserSession.input(args);
+    }
+
+    /**
+     * 浏览器窗口在屏幕上的位置与大小(面板「窗口」档用)。
+     *
+     * <p>返回 {@code enabled=false} 表示节点上找不到 Chromium 窗口(xdotool 查不到,
+     * 或这根本不是 X11 桌面)—— 面板据此把这一档置灰,而不是给一张空图。
+     */
+    private Map<String, Object> describeWindow()
+    {
+        Map<String, Object> window = new LinkedHashMap<>();
+        if (!props.getDesktop().isEnabled())
+        {
+            window.put("enabled", false);
+            return window;
+        }
+        int[] rect = desktopTools.windowRect();
+        if (rect == null)
+        {
+            window.put("enabled", false);
+            return window;
+        }
+        window.put("enabled", true);
+        window.put("x", rect[0]);
+        window.put("y", rect[1]);
+        window.put("width", rect[2]);
+        window.put("height", rect[3]);
+        return window;
     }
 
     private Map<String, Object> describeBrowser()

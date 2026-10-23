@@ -49,7 +49,15 @@ const HIDDEN_STREAM_GRACE_MS = 1500
  */
 const FRAME_HOLD_MAX_MS = 1000
 
-const source = ref('browser')      // browser | desktop
+/**
+ * 画面来源:
+ *   window  = 整个浏览器窗口(X11 区域截图 + xdotool)。**默认** —— 标签栏、地址栏、
+ *             Chromium 自己的右键菜单都在画面里,右键就是真右键;
+ *   browser = 只有网页内容(CDP screencast + Input.dispatchMouseEvent),最快,但浏览器
+ *             自己的 UI 与原生菜单不在画面里;
+ *   desktop = 整块屏幕(scrot + xdotool),给需要看整个桌面(别的窗口、原生弹窗)的场合。
+ */
+const source = ref('window')      // window | browser | desktop
 const paused = ref(false)
 /** document.hidden 的响应式镜像:实时流要跟着它断开/重连(后台标签页里没人看) */
 const pageHidden = ref(typeof document !== 'undefined' && document.hidden)
@@ -71,8 +79,6 @@ const notice = ref('')
 const rootRef = ref(null)
 const stageRef = ref(null)
 const screenRef = ref(null)
-/** 面板自己画的右键菜单(浏览器档):{ id, left, top, flipX, flipY, legacy } */
-const contextMenu = ref(null)
 /**
  * 全屏方式:native = 浏览器全屏(Fullscreen API);
  * window = 浏览器不让全屏(嵌在不允许全屏的容器里)时,退化为铺满整个窗口。
@@ -90,6 +96,7 @@ let holdFramesUntil = 0
 
 const online = computed(() => {
   if (source.value === 'desktop') return !!state.value?.desktop?.enabled
+  if (source.value === 'window') return !!state.value?.window?.enabled
   return !!state.value?.browser?.online
 })
 
@@ -105,14 +112,20 @@ const statusText = computed(() => {
   }
   const b = state.value.browser || {}
   if (!b.online) return b.error || '云电脑离线'
+  if (source.value === 'window') {
+    const w = state.value.window || {}
+    return w.enabled
+      ? `${b.title || b.url || '已连接'} · 窗口 ${w.width}×${w.height}`
+      : '找不到浏览器窗口'
+  }
   return b.title || b.url || '已连接'
 })
 
 const pageUrl = computed(() => state.value?.browser?.url || '')
 
 /**
- * 坐标基准:浏览器档是视口(1280x800),桌面档是整块屏(752x529)。
- * 两者必须分开 —— 用浏览器视口去套桌面,点右下角会偏出一大截。
+ * 坐标基准:window 档是浏览器窗口的像素尺寸,browser 档是视口(1280x800),
+ * desktop 档是整块屏。三者必须分开 —— 拿视口去套窗口/桌面,点右下角会偏出一大截。
  * 状态还没回来时用画面本身的像素尺寸兜底(截图是 1:1 像素)。
  */
 const viewport = computed(() => {
@@ -120,6 +133,10 @@ const viewport = computed(() => {
   if (source.value === 'desktop') {
     const d = state.value?.desktop || {}
     return { width: d.width || frame?.width || 1024, height: d.height || frame?.height || 768 }
+  }
+  if (source.value === 'window') {
+    const w = state.value?.window || {}
+    return { width: w.width || frame?.width || 1280, height: w.height || frame?.height || 800 }
   }
   const b = state.value?.browser || {}
   return { width: b.width || frame?.width || 1280, height: b.height || frame?.height || 800 }
@@ -220,7 +237,9 @@ function pointStyle(effect) {
 
 function labelPrefix(item) {
   if (!item?.elsewhere) return ''
-  return item.source === 'desktop' ? '桌面 · ' : '浏览器 · '
+  if (item.source === 'desktop') return '桌面 · '
+  if (item.source === 'window') return '窗口 · '
+  return '浏览器 · '
 }
 
 // ---------------------------------------------------------------- 画面
@@ -384,13 +403,20 @@ watch(source, () => {
   frameUrl.value = ''
   frameSize.value = null
   activity.reset()
-  closeContextMenu()
   refreshSoon(0)
 })
 
-watch(controlling, isControlling => {
-  if (!isControlling) closeContextMenu()
-})
+/**
+ * 旧版云节点没有「窗口」这一档(/live/state 里没有 window 字段):
+ * 自动退回「页面」,别让人对着一块空画面。
+ */
+watch(
+  () => (state.value && state.value.window ? !!state.value.window.enabled : null),
+  available => {
+    if (available === false && source.value === 'window') source.value = 'browser'
+  }
+)
+
 
 let hiddenTimer = null
 
@@ -415,7 +441,6 @@ function onVisibilityChange() {
 onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
   document.addEventListener('fullscreenchange', onFullscreenChange)
-  document.addEventListener('pointerdown', onDocumentPointerDown, true)
 })
 
 // ---------------------------------------------------------------- 输入转发
@@ -480,7 +505,7 @@ function send(payload, { quiet = false, track = true } = {}) {
  * 松手之后指针还在追刚才的位置。所以同一时刻只允许一个在途请求,期间只记最新位置,
  * 回来再补最新那一个 —— 中间的点本来就没人看得见。
  */
-const HOVER_INTERVAL_MS = { browser: 50, desktop: 150 }
+const HOVER_INTERVAL_MS = { browser: 50, window: 150, desktop: 150 }
 
 let hoverTimer = null
 let hoverInFlight = false
@@ -651,16 +676,6 @@ function insideScreen(event) {
     && event.clientY >= box.top && event.clientY <= box.bottom
 }
 
-/** 点击涟漪:把"这一次点击被算成了哪个位置"画出来,点偏了一眼就能看见 */
-function showRipple(event) {
-  const box = screenBox()
-  if (!box) return
-  activity.pulse(
-    ((event.clientX - box.left) / box.width) * 100,
-    ((event.clientY - box.top) / box.height) * 100
-  )
-}
-
 /**
  * 指针交互:按下/移动/抬起三段自己发,不再依赖浏览器合成的 click。
  *
@@ -677,12 +692,6 @@ let lastClick = { x: 0, y: 0, t: 0 }
 let lastMoveSentAt = 0
 
 function onPointerDown(event) {
-  // 右键菜单开着:这一下只是关菜单,不转发 —— 与本机点掉右键菜单的手感一致
-  if (contextMenu.value) {
-    event.preventDefault()
-    closeContextMenu()
-    return
-  }
   if (!controlling.value) return
   // 只接管左键与右键;中键/侧键留给系统
   if (event.button !== 0 && event.button !== 2) return
@@ -696,19 +705,12 @@ function onPointerDown(event) {
   event.preventDefault()
   // preventScroll:聚焦不能顺手把侧栏滚一下,否则每次点击画面都会"跳"
   stageRef.value?.focus?.({ preventScroll: true })
-  showRipple(event)
-
-  // 浏览器档的右键不发原生右键,见 openContextMenu
-  if (event.button === 2 && source.value === 'browser') {
-    openContextMenu(event, point)
-    return
-  }
 
   // 指针捕获:拖出画面边界时仍能收到 move/up,否则拖动会在边缘断掉
   stageRef.value?.setPointerCapture?.(event.pointerId)
-  // 桌面档:xdotool 的按下落在「鼠标此刻所在处」,旧版云节点不会先挪过去 ——
-  // 不先发一次移动,右键菜单会弹在鼠标上一次停的地方(任务栏上)。队列保证移动先到
-  if (source.value === 'desktop') void send({ type: 'move', x: point.x, y: point.y })
+  // 走 xdotool 的两档(window/desktop):按下落在「鼠标此刻所在处」,不先发一次移动,
+  // 右键菜单会弹在鼠标上一次停的地方(任务栏上)。队列保证移动先到。
+  if (source.value !== 'browser') void send({ type: 'move', x: point.x, y: point.y })
 
   const isDouble = event.button === 0
     && Date.now() - lastClick.t < DOUBLE_CLICK_MS
@@ -809,132 +811,6 @@ function onStagePointerLeave() {
   resetHover()
 }
 
-// ---------------------------------------------------------------- 右键菜单(浏览器档)
-
-const MENU_WIDTH = 196
-const MENU_HEIGHT = 236
-const MENU_ITEMS = [
-  { key: 'back', label: '后退', needsUpdate: true },
-  { key: 'forward', label: '前进', needsUpdate: true },
-  { key: 'reload', label: '重新加载', needsUpdate: true },
-  { key: 'divider', divider: true },
-  { key: 'copy', label: '复制', hint: '到本机剪贴板', needsUpdate: true },
-  { key: 'paste', label: '粘贴', hint: '本机剪贴板' },
-  { key: 'selectAll', label: '全选' }
-]
-
-/** 云节点是旧版(不认 contextmenu / back / forward / reload / copy):菜单里对应项置灰 */
-let legacyInput = false
-let menuSeq = 0
-
-/**
- * 浏览器档的右键:面板自己画菜单。
- *
- * <p>为什么不直接把右键发过去:Chromium 的原生右键菜单是独立窗口,浏览器档的画面是页面截图,
- * 拍不到它 —— 人看到的就是「右键没反应」;而且模拟输入关不掉它,菜单会一直挂在云电脑
- * 屏幕上(桌面档看得见)。所以改成:菜单由面板画;右键本身仍交给页面(contextmenu 类型),
- * 由云节点拦下原生菜单 —— 页面若有自己的右键菜单(画在 DOM 里,截图看得见),就收起面板这份。
- * 旧版云节点不认 contextmenu:右键就不发了(免得又挂一个看不见的原生菜单),菜单里要新版
- * 才能做的几项置灰。
- */
-function openContextMenu(event, point) {
-  const stage = stageRef.value?.getBoundingClientRect()
-  if (!stage) return
-  const left = event.clientX - stage.left
-  const top = event.clientY - stage.top
-  const menu = {
-    id: ++menuSeq,
-    left,
-    top,
-    // 靠右/靠下放不下就往左/往上翻,别被 stage 裁掉
-    flipX: left + MENU_WIDTH > stage.width - 8,
-    flipY: top + MENU_HEIGHT > stage.height - 8,
-    legacy: legacyInput
-  }
-  contextMenu.value = menu
-  if (legacyInput) return
-  void send({ type: 'contextmenu', x: point.x, y: point.y }, { quiet: true }).then(result => {
-    if (!result) legacyInput = true
-    if (contextMenu.value?.id !== menu.id) return
-    if (!result) contextMenu.value = { ...menu, legacy: true }
-    else if (result.pageMenu) closeContextMenu()
-  })
-}
-
-function closeContextMenu() {
-  contextMenu.value = null
-}
-
-async function runMenuAction(key) {
-  closeContextMenu()
-  stageRef.value?.focus?.({ preventScroll: true })
-  switch (key) {
-    case 'back':
-    case 'forward':
-    case 'reload':
-      await send({ type: key })
-      break
-    case 'copy': {
-      // 选区在云电脑上,剪贴板却要是本机的:取回文字再写进本机剪贴板
-      const result = await send({ type: 'copy' })
-      if (!result) return
-      const text = result.text || ''
-      if (!text) {
-        flashNotice('没有选中的文字')
-        return
-      }
-      if (await writeClipboard(text)) flashNotice(`已复制 ${text.length} 个字到本机剪贴板`)
-      else flashError('浏览器不允许写入剪贴板')
-      break
-    }
-    case 'paste': {
-      let text = ''
-      try {
-        text = await navigator.clipboard.readText()
-      } catch {
-        flashError('浏览器不允许读取剪贴板,可以直接按 ⌘V / Ctrl+V 粘贴')
-        return
-      }
-      if (text) await send({ type: 'type', text })
-      break
-    }
-    case 'selectAll':
-      await send({ type: 'key', key: 'Control+a' })
-      break
-  }
-}
-
-/**
- * 写本机剪贴板。navigator.clipboard 只在安全上下文(https / localhost)里有;
- * 用 IP 直接打开的 http 页面没有它,退回到临时文本框 + execCommand('copy')。
- */
-async function writeClipboard(text) {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.cssText = 'position:fixed;top:-1000px;opacity:0'
-    document.body.appendChild(area)
-    area.select()
-    try {
-      return document.execCommand('copy')
-    } catch {
-      return false
-    } finally {
-      area.remove()
-      stageRef.value?.focus?.({ preventScroll: true })
-    }
-  }
-}
-
-/** 菜单开着时点到 stage 外面(头部按钮、聊天区):同样收起 */
-function onDocumentPointerDown(event) {
-  if (contextMenu.value && !stageRef.value?.contains(event.target)) closeContextMenu()
-}
-
 // ---------------------------------------------------------------- 全屏
 
 /**
@@ -978,7 +854,6 @@ function onFullscreenChange() {
 }
 
 function onStageWheel(event) {
-  if (contextMenu.value) closeContextMenu()
   if (!controlling.value) return
   event.preventDefault()
   const point = toViewport(event)
@@ -1008,14 +883,6 @@ const NAMED_KEYS = new Set([
 ])
 
 function onStageKeyDown(event) {
-  if (contextMenu.value) {
-    closeContextMenu()
-    // Esc 只用来关菜单,和本机一样;别的键关掉菜单后照常转发
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      return
-    }
-  }
   if (!controlling.value) return
   // 输入法组合中(拼音的音节还没上屏):每个键都是 Process,不能发,否则会把拼音字母打进去
   if (event.isComposing || event.key === 'Process') return
@@ -1061,7 +928,6 @@ function onStagePaste(event) {
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
-  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
   // 全屏中直接收起面板:不退出的话,浏览器会留着一个已经卸载的全屏元素
   if (document.fullscreenElement === rootRef.value) {
     navigator.keyboard?.unlock?.()
@@ -1103,13 +969,22 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="cloudbox__segbtn"
+            :class="{ 'is-on': source === 'window' }"
+            title="整个浏览器窗口:标签栏、地址栏、原生右键菜单都在画面里,右键就是真右键"
+            @click="source = 'window'"
+          >窗口</button>
+          <button
+            type="button"
+            class="cloudbox__segbtn"
             :class="{ 'is-on': source === 'browser' }"
+            title="只有网页内容(CDP):最快,但浏览器自己的界面与原生菜单不在画面里"
             @click="source = 'browser'"
-          >浏览器</button>
+          >页面</button>
           <button
             type="button"
             class="cloudbox__segbtn"
             :class="{ 'is-on': source === 'desktop' }"
+            title="整块屏幕:要看别的窗口/原生弹窗时用"
             @click="source = 'desktop'"
           >桌面</button>
         </div>
@@ -1265,31 +1140,6 @@ onBeforeUnmount(() => {
         <p>{{ frameFailed ? (stateError || '画面取不到,云电脑可能已离线') : '正在连接云电脑…' }}</p>
       </div>
 
-      <!-- 浏览器档的右键菜单:原生菜单拍不到,由面板画(见 openContextMenu) -->
-      <div
-        v-if="contextMenu"
-        class="cloudbox__menu"
-        :class="{ 'is-flip-x': contextMenu.flipX, 'is-flip-y': contextMenu.flipY }"
-        :style="{ left: contextMenu.left + 'px', top: contextMenu.top + 'px' }"
-        role="menu"
-        @pointerdown.stop
-      >
-        <template v-for="item in MENU_ITEMS" :key="item.key">
-          <div v-if="item.divider" class="cloudbox__menu-divider" role="separator"></div>
-          <button
-            v-else
-            type="button"
-            class="cloudbox__menu-item"
-            role="menuitem"
-            :disabled="item.needsUpdate && contextMenu.legacy"
-            :title="item.needsUpdate && contextMenu.legacy ? '云节点版本较旧,更新 cloudbox-server 后可用' : ''"
-            @click="runMenuAction(item.key)"
-          >
-            <span>{{ item.label }}</span>
-            <span v-if="item.hint" class="cloudbox__menu-hint">{{ item.hint }}</span>
-          </button>
-        </template>
-      </div>
     </div>
 
     <footer class="cloudbox__footer">
@@ -1942,61 +1792,6 @@ onBeforeUnmount(() => {
   box-shadow: 0 4px 14px rgba(15, 23, 42, .14);
   transform: translateX(-50%);
   pointer-events: none;
-}
-
-/* ---- 浏览器档的右键菜单:贴着按下的位置弹出,放不下就往左/往上翻 */
-.cloudbox__menu {
-  position: absolute;
-  z-index: 5;
-  width: 196px;
-  padding: 5px;
-  border-radius: 10px;
-  background: var(--bg-raised, #ffffff);
-  box-shadow:
-    0 0 0 1px var(--ai-border-2, rgba(30, 64, 175, 0.12)),
-    0 12px 32px -6px rgba(15, 23, 42, .28);
-  cursor: default;
-  animation: cloudbox-menu-in .12s ease-out;
-  transform-origin: top left;
-
-  &.is-flip-x { transform: translateX(-100%); transform-origin: top right; }
-  &.is-flip-y { transform: translateY(-100%); transform-origin: bottom left; }
-  &.is-flip-x.is-flip-y { transform: translate(-100%, -100%); transform-origin: bottom right; }
-}
-
-@keyframes cloudbox-menu-in {
-  from { opacity: 0; scale: .96; }
-}
-
-.cloudbox__menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  height: 30px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--text, #172033);
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-
-  &:hover:not(:disabled) { background: var(--accent-weak, rgba(37, 99, 235, 0.10)); color: var(--accent, #2563eb); }
-  &:disabled { color: var(--text-tertiary, #8291a8); cursor: not-allowed; }
-}
-
-.cloudbox__menu-hint {
-  font-size: 11px;
-  color: var(--text-tertiary, #8291a8);
-}
-
-.cloudbox__menu-divider {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--divider, rgba(30, 64, 175, 0.08));
 }
 
 .cloudbox__placeholder {

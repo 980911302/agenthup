@@ -134,7 +134,7 @@ public final class DesktopTools
                     case "middle" -> "2";
                     default -> "1";
                 };
-                run(List.of(xdotool, "mousemove", "--sync", String.valueOf(x), String.valueOf(y),
+                run(List.of(xdotool, "mousemove", String.valueOf(x), String.valueOf(y),
                         "click", code), timeout);
             }
             case "mousedown" ->
@@ -149,7 +149,7 @@ public final class DesktopTools
                 {
                     throw new ServiceException("移动需要 x 与 y");
                 }
-                run(List.of(xdotool, "mousemove", "--sync", String.valueOf(x), String.valueOf(y)),
+                run(List.of(xdotool, "mousemove", String.valueOf(x), String.valueOf(y)),
                         timeout);
             }
             case "mouseup" ->
@@ -162,7 +162,7 @@ public final class DesktopTools
                 Integer y = args.getInteger("y");
                 if (x != null && y != null)
                 {
-                    run(List.of(xdotool, "mousemove", "--sync", String.valueOf(x), String.valueOf(y)),
+                    run(List.of(xdotool, "mousemove", String.valueOf(x), String.valueOf(y)),
                             timeout);
                 }
                 run(List.of(xdotool, "click", "--repeat", "2", "--delay", "80",
@@ -176,7 +176,7 @@ public final class DesktopTools
                 {
                     throw new ServiceException("移动需要 x 与 y");
                 }
-                run(List.of(xdotool, "mousemove", "--sync", String.valueOf(x), String.valueOf(y)),
+                run(List.of(xdotool, "mousemove", String.valueOf(x), String.valueOf(y)),
                         timeout);
             }
             case "wheel" ->
@@ -227,6 +227,11 @@ public final class DesktopTools
      * <p>xdotool 的 mousedown / mouseup / click 都落在「鼠标此刻所在处」,不看参数里的坐标:
      * 不先移过去,面板上点哪儿都会按在鼠标上一次停留的地方 —— 右键菜单弹在任务栏上、
      * 左键点到别的窗口。没带坐标的调用保持原样。
+     *
+     * <p><b>别加 {@code --sync}</b>:它会等到指针真的到达目标点才返回,而 Chromium 的原生
+     * 菜单一开就抓住指针、把之后的 warp 重定向掉 —— 于是每次带坐标的输入都要等到 15 秒
+     * 超时,面板上表现成「右键之后鼠标卡住、菜单项点不动」。X 的请求本身保序,同一个
+     * xdotool 进程里 move 在前、按键在后就够,不需要等它落地。
      */
     static List<String> atPointer(String xdotool, JSONObject args, String... action)
     {
@@ -236,7 +241,7 @@ public final class DesktopTools
         Integer y = args.getInteger("y");
         if (x != null && y != null)
         {
-            command.addAll(List.of("mousemove", "--sync", String.valueOf(x), String.valueOf(y)));
+            command.addAll(List.of("mousemove", String.valueOf(x), String.valueOf(y)));
         }
         command.addAll(List.of(action));
         return command;
@@ -318,6 +323,185 @@ public final class DesktopTools
         return null;
     }
 
+    /**
+     * 浏览器窗口在屏幕上的矩形。
+     *
+     * <p><b>为什么需要这一档</b>:CDP 只截「网页内容」—— 标签栏、地址栏、Chromium 自己的
+     * 右键菜单都不在里面,所以面板做不出「真右键」。要看这些,只能截 X11 上那个窗口。
+     *
+     * <p>窗口可能比屏幕还大(1280x800 的窗口开在 825x620 的屏上),所以这里返回的是
+     * X11 给的真实几何;截屏与坐标换算都以它为准,不要拿视口尺寸去套。
+     *
+     * @return {x, y, width, height};找不到窗口时返回 null
+     */
+    public int[] windowRect()
+    {
+        try
+        {
+            String xdotool = requireBinary(props.getDesktop().getXdotoolBin(), "xdotool",
+                    "定位浏览器窗口需要 xdotool(apt install xdotool)");
+            String id = firstWindowId(xdotool);
+            if (id == null)
+            {
+                return null;
+            }
+            String output = run(List.of(xdotool, "getwindowgeometry", "--shell", id),
+                    props.getBrowser().getActionTimeoutMs());
+            int x = -1;
+            int y = -1;
+            int width = -1;
+            int height = -1;
+            for (String line : output.split("\\R"))
+            {
+                int eq = line.indexOf('=');
+                if (eq <= 0)
+                {
+                    continue;
+                }
+                String key = line.substring(0, eq).trim();
+                String value = line.substring(eq + 1).trim();
+                switch (key)
+                {
+                    case "X" -> x = Integer.parseInt(value);
+                    case "Y" -> y = Integer.parseInt(value);
+                    case "WIDTH" -> width = Integer.parseInt(value);
+                    case "HEIGHT" -> height = Integer.parseInt(value);
+                    default ->
+                    {
+                        // 其余字段(SCREEN/WINDOW 等)用不到
+                    }
+                }
+            }
+            if (x < 0 || y < 0 || width <= 0 || height <= 0)
+            {
+                return null;
+            }
+            return new int[] { x, y, width, height };
+        }
+        catch (RuntimeException e)
+        {
+            log.debug("读取浏览器窗口几何失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** Chromium 的窗口 id:类名优先,再退到标题(不同发行版的 WM_CLASS 不一样) */
+    private String firstWindowId(String xdotool)
+    {
+        List<List<String>> queries = List.of(
+                List.of("search", "--onlyvisible", "--class", "chromium"),
+                List.of("search", "--onlyvisible", "--class", "Chromium"),
+                List.of("search", "--onlyvisible", "--name", "Chromium"));
+        for (List<String> query : queries)
+        {
+            List<String> command = new ArrayList<>();
+            command.add(xdotool);
+            command.addAll(query);
+            try
+            {
+                String output = run(command, props.getBrowser().getActionTimeoutMs());
+                for (String line : output.split("\\R"))
+                {
+                    String id = line.trim();
+                    if (!id.isEmpty() && id.chars().allMatch(Character::isDigit))
+                    {
+                        return id;
+                    }
+                }
+            }
+            catch (RuntimeException e)
+            {
+                // 这种 DM_CLASS/标题不存在,换下一种
+                log.debug("xdotool {} 失败: {}", query, e.getMessage());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 截浏览器窗口(含标签栏、地址栏、原生右键菜单)。
+     *
+     * <p>用「整屏截图 + 区域裁剪」而不是 {@code scrot -u}(只截焦点窗口):原生右键菜单是
+     * 独立的 X 弹层,不属于那个窗口,按窗口截会把它漏掉 —— 而面板要的正是它。
+     *
+     * <p>区域夹到屏幕范围内:窗口比屏幕大时 {@code scrot -a} 会截出黑边或直接失败。
+     */
+    public byte[] windowBytes()
+    {
+        assertAgentControl();
+        int[] rect = windowRect();
+        if (rect == null)
+        {
+            throw new ServiceException("找不到浏览器窗口(xdotool search --class chromium)");
+        }
+        int x = Math.max(0, rect[0]);
+        int y = Math.max(0, rect[1]);
+        int width = rect[2];
+        int height = rect[3];
+        int[] screen = displaySize();
+        if (screen != null)
+        {
+            width = Math.min(width, screen[0] - x);
+            height = Math.min(height, screen[1] - y);
+        }
+        if (width <= 0 || height <= 0)
+        {
+            throw new ServiceException("浏览器窗口不在屏幕可见范围内(x=" + rect[0] + ", y=" + rect[1] + ")");
+        }
+        String scrot = requireBinary(props.getDesktop().getScrotBin(), "scrot",
+                "窗口截图需要 scrot(apt install scrot)");
+        Path tmp = Path.of("/tmp", "cloudbox-window-" + UUID.randomUUID() + ".png");
+        try
+        {
+            run(List.of(scrot, "-o", "-a", x + "," + y + "," + width + "," + height,
+                    tmp.toAbsolutePath().toString()),
+                    props.getDesktop().getScreenshotTimeoutMs());
+            assertFileWritten(tmp);
+            return Files.readAllBytes(tmp);
+        }
+        catch (IOException e)
+        {
+            throw new ServiceException("读取窗口截图失败: " + e.getMessage());
+        }
+        finally
+        {
+            try
+            {
+                Files.deleteIfExists(tmp);
+            }
+            catch (IOException ignored)
+            {
+                // 临时文件删不掉不影响结果
+            }
+        }
+    }
+
+    /**
+     * 「窗口」档的输入:面板坐标相对窗口左上角,xdotool 只认屏幕坐标,这里补上偏移。
+     *
+     * <p>不补的后果:窗口不在 (0,0) 时,面板上点哪儿都偏出这段偏移;窗口比屏幕大时
+     * 右下角还会点到屏幕外。
+     */
+    public JSONObject inputWindow(JSONObject args)
+    {
+        int[] rect = windowRect();
+        if (rect == null)
+        {
+            throw new ServiceException("找不到浏览器窗口,无法定位输入坐标");
+        }
+        JSONObject shifted = new JSONObject(args);
+        Integer x = shifted.getInteger("x");
+        Integer y = shifted.getInteger("y");
+        if (x != null && y != null)
+        {
+            shifted.put("x", x + rect[0]);
+            shifted.put("y", y + rect[1]);
+        }
+        JSONObject out = input(shifted);
+        out.put("source", "window");
+        return out;
+    }
+
     private JSONObject screenshot()
     {
         assertAgentControl();
@@ -356,7 +540,7 @@ public final class DesktopTools
             case "middle" -> "2";
             default -> "1";
         };
-        run(List.of(xdotool, "mousemove", "--sync", String.valueOf(x), String.valueOf(y),
+        run(List.of(xdotool, "mousemove", String.valueOf(x), String.valueOf(y),
                 "click", buttonCode), props.getBrowser().getActionTimeoutMs());
 
         JSONObject out = new JSONObject();
