@@ -9,6 +9,7 @@
 |---|---|---|
 | `tool-mcp-server.service` | `/etc/systemd/system/` | 8090:bash / 文件 / 截图 + `/ws` 工作区端点 |
 | `cloudbox-server.service` | `/etc/systemd/system/` | 8091:`vm*` 浏览器与桌面工具 + `/live/*` 实时画面 |
+| `cloudbox-xvfb.service` | `/etc/systemd/system/` | X11 `:1`(Chromium / scrot / xdotool 依赖;节点重启后必须自动拉起) |
 | `cloudbox-chromium.service` | `/etc/systemd/system/` | 9222:带 CDP 的 Chromium |
 | `start-chrome.sh` | `/data/home/cloudbox/` | Chromium 启动脚本(见下文的二进制坑) |
 | `nginx-cloudbox.conf` | 前端 nginx 的 server 块 | `/cloudbox/` 同源代理 |
@@ -40,7 +41,7 @@ ssh <node> 'chmod +x /data/home/cloudbox/start-chrome.sh'
 scp ai/cloudbox-server/deploy/*.service <node>:/tmp/
 ssh <node> 'sudo mv /tmp/*.service /etc/systemd/system/ && \
             sudo systemctl daemon-reload && \
-            sudo systemctl enable --now tool-mcp-server cloudbox-server cloudbox-chromium'
+            sudo systemctl enable --now cloudbox-xvfb tool-mcp-server cloudbox-server cloudbox-chromium'
 ```
 
 ## 把虚拟屏撑到窗口大小(面板「窗口」档的前提)

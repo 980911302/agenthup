@@ -1,0 +1,15 @@
+[Unit]
+# 云电脑的 X11 显示 :1。Chromium 与 scrot/xdotool 都依赖它;
+# 节点重启后如果没人拉起 Xvfb,cloudbox-chromium 会一直卡在 start-pre
+# 等 /tmp/.X11-unix/X1,表现为 8091 的所有请求挂住(桌面工具也无法截图)。
+Description=Xvfb display :1 for cloudbox Chromium and desktop tools
+Before=cloudbox-chromium.service cloudbox-server.service
+
+[Service]
+User=user
+ExecStart=/usr/bin/Xvfb :1 -screen 0 1280x800x24 -ac
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
