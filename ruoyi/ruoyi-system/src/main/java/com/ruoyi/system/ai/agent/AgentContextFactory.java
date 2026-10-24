@@ -215,16 +215,19 @@ public class AgentContextFactory
         // 请求前缀逐轮分叉,从技能指引段往后(剩余 system 段 + 全部历史 + 整个 tools 数组)
         // 全部落空,理由同 buildEnvSection 的注释。@ 的技能改由 ChatTurnRunner 注入当轮
         // user 消息(见 buildTurnSkillSection),只影响当轮尾部。
-        String systemPrompt = buildSystemPrompt(agent, agent.getSkillIds(), withMemory ? overrides : null);
-
         // owner 归属:顶层 agent(withMemory=true)的工具/子 agent 在顶层,owner=null;
         // 子 agent(withMemory=false)的内部事件优先归属调用实例 invId(同一 agent 一轮
         // 被调多次时不串卡),缺省回退自己的 code,前端据此嵌套展示。
         String ownerCode = withMemory ? null
                 : (StringUtils.hasText(invId) ? invId : agent.getAgentCode());
 
+        // 装配期记录「已绑定但当前不可用」的工具:提示词必须和真实 tools 数组一致,
+        // 否则 MCP 掉线时模型仍以为有 bash,会拿别的工具乱试(线上表现为说 bash 却调 appData)。
+        java.util.Set<String> unavailableTools = new java.util.LinkedHashSet<>();
+
         List<ToolCallback> tools = new ArrayList<>();
-        tools.addAll(resolveTools(agent, sessionId, agent.getAgentId(), ownerCode, eventSink, operator));
+        tools.addAll(resolveTools(agent, sessionId, agent.getAgentId(), ownerCode, eventSink, operator,
+                unavailableTools));
         tools.addAll(resolveSubAgents(agent, sessionId, depth, agent.getAgentId(), ownerCode, eventSink, operator));
         // 智能体绑定了生图模型时,装配期自动生成一个 drawImage 工具(与子 agent 同模式:
         // 动态生成、不进 ai_tool 表、被 RecordingToolCallback 包装获得记账/事件流/会话绑定)。
@@ -252,6 +255,9 @@ public class AgentContextFactory
             tools.addAll(resolveChannelTools(overrides, sessionId, runId, agent.getAgentId(),
                     ownerCode, eventSink, operator, tools));
         }
+
+        String systemPrompt = buildSystemPrompt(agent, agent.getSkillIds(),
+                withMemory ? overrides : null, unavailableTools);
 
         // 关掉内部执行,工具由 AgentToolLoop 在循环外跑,中间才能插入上下文压缩。
         org.springframework.ai.openai.OpenAiChatOptions chatOptions =
@@ -402,7 +408,8 @@ public class AgentContextFactory
      * MCP 掉线或工具禁用时跳过(降级为少一个工具,R4)。
      */
     private List<ToolCallback> resolveTools(AiAgent agent, String sessionId, Long agentId,
-                                            String ownerCode, ChatEventSink eventSink, OperatorHolder operator)
+                                            String ownerCode, ChatEventSink eventSink, OperatorHolder operator,
+                                            java.util.Set<String> unavailableOut)
     {
         if (agent.getToolIds() == null || agent.getToolIds().length == 0)
         {
@@ -458,6 +465,10 @@ public class AgentContextFactory
                 {
                     log.warn("工具[{}]在容器中不可用(刷新后仍缺失,当前索引 {} 个工具),本次跳过",
                             tool.getToolCode(), toolCallbackRegistry.size());
+                    if (unavailableOut != null)
+                    {
+                        unavailableOut.add(tool.getToolCode());
+                    }
                 }
             }
         }
@@ -787,6 +798,12 @@ public class AgentContextFactory
      */
     String buildSystemPrompt(AiAgent agent, Long[] skillIds, AgentRunOverrides overrides)
     {
+        return buildSystemPrompt(agent, skillIds, overrides, java.util.Set.of());
+    }
+
+    String buildSystemPrompt(AiAgent agent, Long[] skillIds, AgentRunOverrides overrides,
+                             java.util.Set<String> unavailableTools)
+    {
         StringBuilder sb = new StringBuilder();
         sb.append(buildRoleSection(agent));
         String skills = buildSkillSection(skillIds);
@@ -803,6 +820,11 @@ public class AgentContextFactory
         if (StringUtils.hasText(workspace))
         {
             sb.append("\n\n").append(workspace);
+        }
+        String unavailable = buildUnavailableToolsSection(unavailableTools);
+        if (StringUtils.hasText(unavailable))
+        {
+            sb.append("\n\n").append(unavailable);
         }
         String channel = buildChannelToolsSection(overrides);
         if (StringUtils.hasText(channel))
@@ -872,6 +894,26 @@ public class AgentContextFactory
      * <p>措辞按声明端分叉:桌面端(desktop)的工具是在本机界面上打开预览面板,
      * 沿用插件措辞会让模型自述「已连接浏览器插件」——同样是能力自述错误。
      */
+    /**
+     * 已绑定但本次装配拿不到 callback 的工具(MCP 掉线/未同步)。
+     *
+     * <p>没有这段时,提示词仍按 ai_tool 绑定宣称「有 bash/read」,而真实 tools 数组里没有;
+     * 模型会先说要 bash,再退而调用手边唯一的 appData 工具,整轮跑偏。这里把不可用清单
+     * 明确告诉模型,并禁止用别的工具替代。
+     */
+    String buildUnavailableToolsSection(java.util.Set<String> unavailable)
+    {
+        if (unavailable == null || unavailable.isEmpty())
+        {
+            return "";
+        }
+        return "## 工具可用性\n"
+                + "本次运行以下已绑定工具不可用(MCP 连接异常或尚未同步):"
+                + String.join("、", unavailable) + "。\n"
+                + "不要声称能调用这些工具,也不要用其他工具替代它们;"
+                + "需要这些能力时,直接告诉用户工具当前不可用、稍后重试。\n";
+    }
+
     String buildChannelToolsSection(AgentRunOverrides overrides)
     {
         List<com.ruoyi.system.tool.channel.ChannelToolDef> defs =

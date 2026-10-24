@@ -69,6 +69,19 @@ class AgentContextChannelSectionTest
 
     /** desktop 的渠道工具是「打开界面面板」,不能沿用插件措辞说自己连了浏览器插件。 */
     @Test
+    void unavailableToolsAreStatedAndForbidSubstitution(@TempDir Path root)
+    {
+        String prompt = newFactory(root).buildSystemPrompt(agent(), null, null,
+                java.util.Set.of("bash", "read"));
+
+        assertTrue(prompt.contains("## 工具可用性"), prompt);
+        assertTrue(prompt.contains("bash"), prompt);
+        assertTrue(prompt.contains("read"), prompt);
+        assertTrue(prompt.contains("不要声称能调用这些工具"), prompt);
+        assertTrue(prompt.contains("不要用其他工具替代"), prompt);
+    }
+
+    @Test
     void desktopClientToolsUseDesktopWording(@TempDir Path root)
     {
         String prompt = newFactory(root).buildSystemPrompt(agent(), null,
