@@ -2,8 +2,10 @@ package com.ruoyi.system.ai.run;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.content.Media;
+import org.springframework.util.MimeTypeUtils;
 import com.ruoyi.system.ai.agent.ModelInputModalities;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -170,5 +172,49 @@ class ChatTurnUserMediaTest
     {
         assertEquals(List.of(), runner.buildMedias("sess", null, IMAGE));
         assertEquals(List.of(), runner.buildMedias("sess", List.of(), IMAGE));
+    }
+
+    // ---- 装载结果与措辞同源:模态收得下但文件没取到时,不许谎称「已进入上下文」----
+
+    @Test
+    void 文件没取到时如实报告未送达()
+    {
+        ChatTurnAttachment img = new ChatTurnAttachment("a.png", "uploads/a.png", "image/png", 12L);
+        ChatTurnRunner.LoadedAttachments loaded = new ChatTurnRunner.LoadedAttachments(
+                List.of(), Set.of(), Set.of("uploads/a.png"));
+        List<MediaGateReport> got = new ArrayList<>();
+        String text = runner.composeUserText("看看", List.of(img), IMAGE, loaded, got::add);
+
+        assertFalse(text.contains("已随本条消息直接进入你的上下文"), "没送达就不能谎称已进入上下文: " + text);
+        assertTrue(text.contains("[系统提示]"));
+        assertTrue(text.contains(ChatTurnRunner.LOST_REASON), "原因必须与「模型不支持」区分开: " + text);
+        assertTrue(text.contains("不要凭空猜测内容"), "换模型救不了取不到的文件,指引必须是读工作区: " + text);
+
+        assertEquals(1, got.size());
+        assertEquals(0, got.get(0).accepted());
+        assertEquals(1, got.get(0).rejected().size());
+        assertEquals("image", got.get(0).rejected().get(0).get("modality"));
+        assertEquals(ChatTurnRunner.LOST_REASON, got.get(0).rejected().get(0).get("reason"));
+    }
+
+    @Test
+    void 装载结果里送达的附件才标注已进入上下文()
+    {
+        ChatTurnAttachment img = new ChatTurnAttachment("a.png", "uploads/a.png", "image/png", 12L);
+        ChatTurnRunner.LoadedAttachments loaded = new ChatTurnRunner.LoadedAttachments(
+                List.of(Media.builder()
+                        .mimeType(MimeTypeUtils.parseMimeType("image/png"))
+                        .data(new byte[] {1})
+                        .name("a.png")
+                        .build()),
+                Set.of("uploads/a.png"), Set.of());
+        List<MediaGateReport> got = new ArrayList<>();
+        String text = runner.composeUserText("看看", List.of(img), IMAGE, loaded, got::add);
+
+        assertTrue(text.contains("已随本条消息直接进入你的上下文"));
+        assertTrue(text.contains("不要再用 read 读取"));
+        assertFalse(text.contains("[系统提示]"));
+        assertEquals(1, got.get(0).accepted());
+        assertTrue(got.get(0).rejected().isEmpty());
     }
 }

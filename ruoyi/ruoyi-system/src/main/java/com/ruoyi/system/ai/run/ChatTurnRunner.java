@@ -3,8 +3,10 @@ package com.ruoyi.system.ai.run;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -18,7 +20,6 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.content.Media;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.stereotype.Component;
 import org.springframework.util.MimeType;
 import org.springframework.util.MimeTypeUtils;
@@ -52,9 +53,11 @@ import com.ruoyi.system.service.IAiAgentService;
 import com.ruoyi.system.service.IAiChatSessionService;
 import com.ruoyi.system.service.IAiModelService;
 import com.ruoyi.system.tool.AiToolProperties;
+import com.ruoyi.system.tool.RemoteWorkspaceService;
 import com.ruoyi.system.tool.ToolBudgetRegistry;
 import com.ruoyi.system.tool.WorkspaceSandbox;
 import com.ruoyi.system.tool.WorkspaceScopeService;
+import com.ruoyi.system.tool.WorkspaceTreeWalker;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.SignalType;
@@ -102,6 +105,9 @@ public class ChatTurnRunner
     private AiToolProperties toolProperties;
     @Autowired
     private WorkspaceScopeService workspaceScopeService;
+    /** 远端工作区代理(exec-tools-mode=mcp 时上传文件落在远端,取回字节必须走它)。 */
+    @Autowired(required = false)
+    private RemoteWorkspaceService remoteWorkspaceService;
     @Autowired
     private ToolBudgetRegistry budgetRegistry;
     @Autowired
@@ -132,8 +138,10 @@ public class ChatTurnRunner
         AiModel model = context.model();
         String modelName = model != null ? model.getModelCode() : null;
         ModelInputModalities modalities = context.inputModalities();
-        List<Media> medias = buildMedias(request.sessionId(), request.attachments(), modalities);
-        String userText = composeUserText(request.message(), request.attachments(), modalities,
+        // 装载与措辞必须同源:先真正取回附件字节,「已进入上下文」只说给确实送达的那几份 ——
+        // 远端工作区(MCP)取不到文件时,按模态预判会说谎(实测模型被告知"图已进入上下文"却收不到像素)。
+        LoadedAttachments loaded = loadAttachments(request.sessionId(), request.attachments(), modalities);
+        String userText = composeUserText(request.message(), request.attachments(), modalities, loaded,
                 report -> eventSink.emit(ChatEventJson.mediaGated(
                         report.accepted(), report.rejected())));
 
@@ -153,7 +161,7 @@ public class ChatTurnRunner
         // 顺序必须稳定:[system] + [记忆历史] + [user]
         // (详见 ai-prompt-cache-optimization.md §2,顺序错了缓存全废)
         int inputBudget = resolveInputBudget(model);
-        InitialMessages initial = buildInitialMessagesForRun(context, userText, medias, request);
+        InitialMessages initial = buildInitialMessagesForRun(context, userText, loaded.medias(), request);
         List<Message> messages = initial.messages();
         Long requestMessageId = initial.requestMessageId();
         if (uiArtifactEmitter != null)
@@ -534,9 +542,27 @@ public class ChatTurnRunner
      *
      * <p>用户最关心的恰恰是「我传的这张图,模型到底看见没有」。判定就发生在这里,但结果
      * 原先只以一段文字混在提示词里给模型看,界面上无从得知 —— 回调让它能发成事件。
+     *
+     * <p>不带装载结果时按模态判定假定送达 —— 只够覆盖纯门控语义,生产路径请传
+     * {@link #loadAttachments} 的结果,别让「已进入上下文」变成谎言。
      */
     public String composeUserText(String message, List<ChatTurnAttachment> attachments,
                                   ModelInputModalities caps,
+                                  java.util.function.Consumer<MediaGateReport> onGate)
+    {
+        return composeUserText(message, attachments, caps, null, onGate);
+    }
+
+    /** 模态收得下、但工作区里取不到文件时的未送达原因(与「模型不支持这种输入」区分开 —— 换模型救不了它)。 */
+    static final String LOST_REASON = "文件未能从工作区读取,未送达模型";
+
+    /**
+     * 按装载结果拼用户消息:{@code loaded} 给出哪些附件真的构建成了 Media(production 路径
+     * 由 {@link #loadAttachments} 装载)。{@code loaded == null} 时按模态判定假定送达。
+     */
+    public String composeUserText(String message, List<ChatTurnAttachment> attachments,
+                                  ModelInputModalities caps,
+                                  LoadedAttachments loaded,
                                   java.util.function.Consumer<MediaGateReport> onGate)
     {
         String text = message == null ? "" : message;
@@ -552,6 +578,8 @@ public class ChatTurnRunner
         sb.append("\n\n[本次上传的文件(位于会话工作区)]");
         // 送不进模型的媒体按模态计数,末尾统一给一句说明 —— 逐条重复太吵
         Map<String, Integer> blind = new LinkedHashMap<>();
+        // 模态收得下但文件没取到的(MCP 远端模式取回失败等),与上面分开算 —— 换模型救不了
+        Map<String, Integer> lostByModality = new LinkedHashMap<>();
         // 非媒体文件(txt/md/csv 等)才需要引导模型去 read
         int readable = 0;
         int accepted = 0;
@@ -562,42 +590,61 @@ public class ChatTurnRunner
                 continue;
             }
             MimeType mime = parseMimeQuietly(a.getMime());
-            if (modalities.accepts(mime))
+            String modality = ModelInputModalities.modalityOf(mime);
+            if (!modalities.accepts(mime))
             {
-                accepted++;
-                // 已经通过 Media 通道给模型看了。这里必须给出指令而不只是陈述事实 ——
-                // 只说「已提供」时模型仍会去 read,得明说不要读。
-                sb.append("\n- ").append(a.getPath())
-                  .append("(").append(mediaLabel(mime))
-                  .append(",内容已随本条消息直接进入你的上下文;")
-                  .append("直接据此作答,不要再用 read 读取它)");
+                sb.append("\n- ").append(a.getPath());
+                if (a.getMime() != null)
+                {
+                    sb.append("(").append(a.getMime());
+                    if (a.getSize() != null)
+                    {
+                        sb.append(", ").append(formatSize(a.getSize()));
+                    }
+                    sb.append(")");
+                }
+                if (modality != null)
+                {
+                    blind.merge(modality, 1, Integer::sum);
+                }
+                else
+                {
+                    readable++;
+                }
                 continue;
             }
-            sb.append("\n- ").append(a.getPath());
-            if (a.getMime() != null)
+            boolean delivered = loaded == null || loaded.deliveredPaths().contains(a.getPath());
+            if (!delivered)
             {
-                sb.append("(").append(a.getMime());
-                if (a.getSize() != null)
+                sb.append("\n- ").append(a.getPath());
+                if (a.getMime() != null)
                 {
-                    sb.append(", ").append(formatSize(a.getSize()));
+                    sb.append("(").append(a.getMime());
+                    if (a.getSize() != null)
+                    {
+                        sb.append(", ").append(formatSize(a.getSize()));
+                    }
+                    sb.append(")");
                 }
-                sb.append(")");
+                if (modality != null)
+                {
+                    lostByModality.merge(modality, 1, Integer::sum);
+                }
+                continue;
             }
-            String modality = ModelInputModalities.modalityOf(mime);
-            if (modality != null)
-            {
-                blind.merge(modality, 1, Integer::sum);
-            }
-            else
-            {
-                readable++;
-            }
+            accepted++;
+            // 已经通过 Media 通道给模型看了。这里必须给出指令而不只是陈述事实 ——
+            // 只说「已提供」时模型仍会去 read,得明说不要读。
+            sb.append("\n- ").append(a.getPath())
+              .append("(").append(mediaLabel(mime))
+              .append(",内容已随本条消息直接进入你的上下文;")
+              .append("直接据此作答,不要再用 read 读取它)");
         }
         if (readable > 0)
         {
             sb.append("\n\n以上未标注「已进入上下文」的文件尚未被读取,需要其内容时用 read / grep 按路径读取。");
         }
-        if (!blind.isEmpty())
+        if (!blind.isEmpty() || !lostByModality.isEmpty())
         {
             sb.append("\n\n[系统提示] 以下上传内容没能送进你的上下文:");
             for (Map.Entry<String, Integer> e : blind.entrySet())
@@ -608,11 +655,37 @@ public class ChatTurnRunner
                   .append(mediaLabel(e.getKey())).append("附件:")
                   .append(MediaGateReport.reason(e.getKey(), modalities));
             }
-            sb.append("\n如果回答依赖它们的内容，请直接告诉用户需要换用支持对应输入的模型，不要猜测内容。");
+            for (Map.Entry<String, Integer> e : lostByModality.entrySet())
+            {
+                sb.append("\n- ").append(e.getValue()).append(" 个")
+                  .append(mediaLabel(e.getKey())).append("附件:").append(LOST_REASON);
+            }
+            if (!blind.isEmpty())
+            {
+                sb.append("\n如果回答依赖它们的内容，请直接告诉用户需要换用支持对应输入的模型，不要猜测内容。");
+            }
+            if (!lostByModality.isEmpty())
+            {
+                sb.append("\n这些文件本身在工作区里,需要其内容时可用 bash 等工具按路径读取,不要凭空猜测内容。");
+            }
         }
-        if (onGate != null && (accepted > 0 || !blind.isEmpty()))
+        if (onGate != null && (accepted > 0 || !blind.isEmpty() || !lostByModality.isEmpty()))
         {
-            onGate.accept(MediaGateReport.of(accepted, blind, modalities));
+            List<Map<String, Object>> detail = new ArrayList<>();
+            if (!blind.isEmpty())
+            {
+                detail.addAll(MediaGateReport.of(accepted, blind, modalities).rejected());
+            }
+            for (Map.Entry<String, Integer> e : lostByModality.entrySet())
+            {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("modality", e.getKey());
+                item.put("label", MediaGateReport.modalityLabel(e.getKey()));
+                item.put("count", e.getValue());
+                item.put("reason", LOST_REASON);
+                detail.add(item);
+            }
+            onGate.accept(new MediaGateReport(accepted, detail));
         }
         return sb.toString();
     }
@@ -658,16 +731,33 @@ public class ChatTurnRunner
     /**
      * 构造多模态 Media 列表 —— 逐份按模型声明与传输层能力判定,不再只认图片。
      * <p>模型支持文档时 PDF 也会走 Media 通道;视频恒被拒(见 {@link ModelInputModalities})。
+     * <p>取不到文件的附件不进来;「哪些附件真的送达了」由 {@link #loadAttachments} 的结果给出,
+     * 措辞({@link #composeUserText})与门控事件都以它为准。
      */
     public List<Media> buildMedias(String sessionId, List<ChatTurnAttachment> attachments,
                                    ModelInputModalities caps)
     {
+        return loadAttachments(sessionId, attachments, caps).medias();
+    }
+
+    /**
+     * 把附件真正装载成 Media:模态门控 → 从工作区取回字节(本地或远端)→ 构 Media。
+     *
+     * <p>执行型工具整体跑在远端 tool-mcp-server 时({@code exec-tools-mode=mcp}),
+     * 上传文件落的是<b>远端</b>工作区,主应用本地盘没有这份文件 —— 这里必须按远端开关分流取回,
+     * 否则附件在「附件不存在」里静默丢失,消息文本却谎称已送达(2026-10-24「模型看不到图」事故)。
+     */
+    public LoadedAttachments loadAttachments(String sessionId, List<ChatTurnAttachment> attachments,
+                                             ModelInputModalities caps)
+    {
         ModelInputModalities modalities = caps == null ? ModelInputModalities.of(null) : caps;
         if (attachments == null || attachments.isEmpty())
         {
-            return List.of();
+            return LoadedAttachments.EMPTY;
         }
         List<Media> medias = new ArrayList<>();
+        Set<String> delivered = new LinkedHashSet<>();
+        Set<String> lost = new LinkedHashSet<>();
         for (ChatTurnAttachment a : attachments)
         {
             if (a == null || a.getPath() == null)
@@ -681,37 +771,77 @@ public class ChatTurnRunner
             }
             try
             {
-                java.nio.file.Path root = workspaceScopeService.resolveRoot(toolProperties, sessionId, false);
-                // resolveSafe 防路径穿越:path 虽然由上传接口产生,但它经前端往返回来,不能当可信输入
-                java.nio.file.Path file = WorkspaceSandbox.resolveSafe(root, a.getPath());
-                if (!java.nio.file.Files.isRegularFile(file))
+                byte[] bytes = readAttachmentBytes(sessionId, a.getPath());
+                if (bytes == null)
                 {
-                    log.warn("附件不存在,跳过: {}", a.getPath());
+                    lost.add(a.getPath());
                     continue;
                 }
                 // name 必须给:PDF 走 input_file 时它就是模型看到的 filename,
                 // 缺省会退化成 Media 自动生成的随机名,模型无从判断这是哪份文档。
                 medias.add(Media.builder()
                         .mimeType(mimeType)
-                        .data(new FileSystemResource(file))
-                        .name(attachmentName(a, file))
+                        .data(bytes)
+                        .name(attachmentName(a))
                         .build());
+                delivered.add(a.getPath());
             }
             catch (Exception e)
             {
                 log.warn("附件转 Media 失败,跳过 {}: {}", a.getPath(), e.getMessage());
+                lost.add(a.getPath());
             }
         }
-        return medias;
+        return new LoadedAttachments(List.copyOf(medias), Set.copyOf(delivered), Set.copyOf(lost));
     }
 
-    private static String attachmentName(ChatTurnAttachment a, java.nio.file.Path file)
+    /**
+     * 按当前部署形态读取附件字节:远端工作区走 /ws 代理(与
+     * {@link com.ruoyi.system.tool.channel.ChannelToolCallback#loadWorkspaceMedia} 同一套护栏),
+     * 本地模式按会话沙箱解析。文件不存在返回 null —— 调用方据此如实报告「未送达」。
+     */
+    private byte[] readAttachmentBytes(String sessionId, String path) throws Exception
+    {
+        if (remoteWorkspaceService != null && remoteWorkspaceService.enabled())
+        {
+            String workspaceKey = workspaceScopeService.resolveWorkspaceKey(sessionId);
+            Object remoteSize = remoteWorkspaceService.file(workspaceKey, path).get("size");
+            if (remoteSize instanceof Number size
+                    && size.longValue() > WorkspaceTreeWalker.MAX_UPLOAD_BYTES)
+            {
+                throw new IllegalStateException("附件超过工作区媒体读取上限");
+            }
+            return remoteWorkspaceService.download(workspaceKey, path);
+        }
+        java.nio.file.Path root = workspaceScopeService.resolveRoot(toolProperties, sessionId, false);
+        // resolveSafe 防路径穿越:path 虽然由上传接口产生,但它经前端往返回来,不能当可信输入
+        java.nio.file.Path file = WorkspaceSandbox.resolveSafe(root, path);
+        if (!java.nio.file.Files.isRegularFile(file))
+        {
+            log.warn("附件不存在,跳过: {}", path);
+            return null;
+        }
+        if (java.nio.file.Files.size(file) > WorkspaceTreeWalker.MAX_UPLOAD_BYTES)
+        {
+            throw new IllegalStateException("附件超过工作区媒体读取上限");
+        }
+        return java.nio.file.Files.readAllBytes(file);
+    }
+
+    /** 一次附件装载的结果:哪些附件真的构建成了 Media,哪些模态收得下却没取到文件。 */
+    public record LoadedAttachments(List<Media> medias, Set<String> deliveredPaths, Set<String> lostPaths)
+    {
+        public static final LoadedAttachments EMPTY =
+                new LoadedAttachments(List.of(), Set.of(), Set.of());
+    }
+
+    private static String attachmentName(ChatTurnAttachment a)
     {
         if (a.getName() != null && !a.getName().isBlank())
         {
             return a.getName();
         }
-        return file.getFileName().toString();
+        return java.nio.file.Paths.get(a.getPath()).getFileName().toString();
     }
 
     /**
