@@ -1,5 +1,7 @@
 package com.ruoyi.system.ai.run;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -758,6 +760,20 @@ public class ChatTurnRunner
         List<Media> medias = new ArrayList<>();
         Set<String> delivered = new LinkedHashSet<>();
         Set<String> lost = new LinkedHashSet<>();
+        // workspaceKey 每轮只解析一次:普通会话刻意不缓存(兼容「上传后再绑定项目」),
+        // 逐附件解析会在首包前的同步前奏里叠 N 次同样的 SQL
+        String workspaceKey;
+        try
+        {
+            workspaceKey = workspaceScopeService != null
+                    ? workspaceScopeService.resolveWorkspaceKey(sessionId)
+                    : sessionId;
+        }
+        catch (Exception e)
+        {
+            log.warn("解析工作区作用域失败,退回 sessionId {}: {}", sessionId, e.getMessage());
+            workspaceKey = sessionId;
+        }
         for (ChatTurnAttachment a : attachments)
         {
             if (a == null || a.getPath() == null)
@@ -771,7 +787,7 @@ public class ChatTurnRunner
             }
             try
             {
-                byte[] bytes = readAttachmentBytes(sessionId, a.getPath());
+                byte[] bytes = readAttachmentBytes(workspaceKey, a.getPath());
                 if (bytes == null)
                 {
                     lost.add(a.getPath());
@@ -798,13 +814,12 @@ public class ChatTurnRunner
     /**
      * 按当前部署形态读取附件字节:远端工作区走 /ws 代理(与
      * {@link com.ruoyi.system.tool.channel.ChannelToolCallback#loadWorkspaceMedia} 同一套护栏),
-     * 本地模式按会话沙箱解析。文件不存在返回 null —— 调用方据此如实报告「未送达」。
+     * 本地模式按工作区沙箱解析。文件不存在返回 null —— 调用方据此如实报告「未送达」。
      */
-    private byte[] readAttachmentBytes(String sessionId, String path) throws Exception
+    private byte[] readAttachmentBytes(String workspaceKey, String path) throws Exception
     {
         if (remoteWorkspaceService != null && remoteWorkspaceService.enabled())
         {
-            String workspaceKey = workspaceScopeService.resolveWorkspaceKey(sessionId);
             Object remoteSize = remoteWorkspaceService.file(workspaceKey, path).get("size");
             if (remoteSize instanceof Number size
                     && size.longValue() > WorkspaceTreeWalker.MAX_UPLOAD_BYTES)
@@ -813,19 +828,19 @@ public class ChatTurnRunner
             }
             return remoteWorkspaceService.download(workspaceKey, path);
         }
-        java.nio.file.Path root = workspaceScopeService.resolveRoot(toolProperties, sessionId, false);
+        Path root = WorkspaceSandbox.resolveRoot(toolProperties, workspaceKey, false);
         // resolveSafe 防路径穿越:path 虽然由上传接口产生,但它经前端往返回来,不能当可信输入
-        java.nio.file.Path file = WorkspaceSandbox.resolveSafe(root, path);
-        if (!java.nio.file.Files.isRegularFile(file))
+        Path file = WorkspaceSandbox.resolveSafe(root, path);
+        if (!Files.isRegularFile(file))
         {
             log.warn("附件不存在,跳过: {}", path);
             return null;
         }
-        if (java.nio.file.Files.size(file) > WorkspaceTreeWalker.MAX_UPLOAD_BYTES)
+        if (Files.size(file) > WorkspaceTreeWalker.MAX_UPLOAD_BYTES)
         {
             throw new IllegalStateException("附件超过工作区媒体读取上限");
         }
-        return java.nio.file.Files.readAllBytes(file);
+        return Files.readAllBytes(file);
     }
 
     /** 一次附件装载的结果:哪些附件真的构建成了 Media,哪些模态收得下却没取到文件。 */
