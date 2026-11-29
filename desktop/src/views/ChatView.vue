@@ -112,6 +112,11 @@ function openWorkspaceFile(filePath) {
   })
 }
 
+function closeWorkspace() {
+  workspaceOpen.value = false
+  targetWorkspacePath.value = ''
+}
+
 provide('openWorkspaceFile', openWorkspaceFile)
 // 生图/视频/音频附件走工作区下载接口,ToolImages 等通过 inject('sessionId') 拼 URL。
 // 管理端在 useSessions 里 provide;desktop 之前漏了,会话 ID 为空时附件静默不加载。
@@ -986,7 +991,7 @@ onBeforeUnmount(() => {
         :session-persisted="sessionPersisted"
         :project-id="pendingProjectId || activeSession?.projectId || null"
         :target-path="targetWorkspacePath"
-        @close="workspaceOpen = false"
+        @close="closeWorkspace"
       />
       <CloudboxPanel
         v-else-if="rightDock === 'cloud'"

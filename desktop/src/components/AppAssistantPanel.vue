@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect } from 'vue'
 import { ChatBody, MessageInput, WorkspaceDrawer, toast } from '@agenthub-cloud/ui'
 import { buildTurns } from '@agenthub-cloud/chat'
 import { useChatRun } from '../composables/useChatRun'
@@ -48,6 +48,20 @@ const everOpened = ref(false)
 const historyOpen = ref(false)
 /** 空间面板:助手自己的运行工作区,在卡片内展开 */
 const spaceOpen = ref(false)
+const workspaceDrawerRef = ref(null)
+const targetWorkspacePath = ref('')
+
+function openWorkspaceFile(filePath) {
+  if (!filePath) return
+  historyOpen.value = false
+  targetWorkspacePath.value = filePath
+  spaceOpen.value = true
+  nextTick(() => {
+    workspaceDrawerRef.value?.locateAndHighlight?.(filePath)
+  })
+}
+
+provide('openWorkspaceFile', openWorkspaceFile)
 
 /**
  * 输入框的「本轮」资源。
@@ -728,12 +742,14 @@ watch(() => [props.assistant?.agentId, props.assistant?.projectId], ([agentId]) 
         <Transition name="ia-page-up">
           <div v-if="spaceOpen" class="ia-workspace">
           <WorkspaceDrawer
+            ref="workspaceDrawerRef"
             :visible="spaceOpen"
             :session-id="sessionId"
             :session-persisted="true"
             :project-id="spaceProjectId"
-              @close="spaceOpen = false"
-            />
+            :target-path="targetWorkspacePath"
+            @close="spaceOpen = false; targetWorkspacePath = ''"
+          />
           </div>
         </Transition>
 
