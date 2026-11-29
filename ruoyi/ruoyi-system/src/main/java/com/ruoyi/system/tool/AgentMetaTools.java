@@ -433,15 +433,23 @@ public class AgentMetaTools
             String operator = OperatorContext.getUsername();
             agent.setUpdateBy(operator != null ? operator : "agent");
 
-            // 关联表:updateAiAgent 内部先全删再重建,所以必须显式传值才改
-            // 约定:skillIds/toolIds/childAgentIds 为 null(不传) -> 保留原有;为空串/非空 -> 重建
+            // 关联表:updateAiAgent 内部先全删再重建,所以不传(null)时必须把 existing 原有关联
+            // 回填过去,否则 updateAiAgent 会把旧关联全部删光;显式传空串 "" 才表示清空。
             if (skillIds != null)
             {
                 agent.setSkillIds(parseIdArray(skillIds));
             }
+            else
+            {
+                agent.setSkillIds(existing.getSkillIds());
+            }
             if (toolIds != null)
             {
                 agent.setToolIds(parseIdArray(toolIds));
+            }
+            else
+            {
+                agent.setToolIds(existing.getToolIds());
             }
             if (childAgentIds != null)
             {
@@ -475,6 +483,10 @@ public class AgentMetaTools
                     // 空串 -> 清空关联
                     agent.setChildAgents(new ArrayList<>());
                 }
+            }
+            else
+            {
+                agent.setChildAgents(existing.getChildAgents());
             }
 
             // updateAiAgent 已 @Transactional:先删旧关联再插新关联 + 更新主表

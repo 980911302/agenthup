@@ -486,8 +486,10 @@ async function sendMessage(data, rawAttachments) {
   const createdProjectId = pendingProjectId.value
   if (createdProjectId) payload.projectId = createdProjectId
   if (attachments?.length) payload.attachments = attachments
+  // run.send 会同步推入乐观轮并 notify，先触发再滚底，避免滚在消息插入之前
+  const sendPromise = run.send(text, payload)
   bodyRef.value?.scrollToBottom(true)
-  const result = await run.send(text, payload)
+  const result = await sendPromise
   if (!result) return
   // 后端对已删除/已停用/无权使用的技能是跳过而不是报错(重新生成旧轮次时技能可能早没了),
   // 但不能默默少用:告诉用户这轮少了几个,免得他以为技能生效了。

@@ -16,8 +16,8 @@
     "url": "https://gitee.com/y_project/RuoYi-Vue.git"
   },
   "dependencies": {
-    "@agenthub-cloud/chat": "^0.2.1",
-    "@agenthub-cloud/ui": "^0.2.1",
+    "@agenthub-cloud/chat": "^0.2.2",
+    "@agenthub-cloud/ui": "^0.2.6",
     "@element-plus/icons-vue": "2.3.2",
     "@vueup/vue-quill": "1.2.0",
     "@vueuse/core": "14.1.0",

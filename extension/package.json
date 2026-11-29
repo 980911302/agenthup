@@ -9,8 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@agenthub-cloud/chat": "^0.2.1",
-    "@agenthub-cloud/ui": "^0.2.1",
+    "@agenthub-cloud/chat": "^0.2.2",
+    "@agenthub-cloud/ui": "^0.2.6",
     "axios": "^1.13.2",
     "dompurify": "^3.4.12",
     "marked": "^18.0.7",
