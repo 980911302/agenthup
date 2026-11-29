@@ -13,8 +13,8 @@ import com.ruoyi.common.core.domain.BaseEntity;
  *
  * 字段设计说明:
  *  - transport:  STDIO / SSE / HTTP
- *  - STDIO 模式: 必填 command + args,env 可选(密钥/token 放 env JSON)
- *  - SSE/HTTP:   必填 endpoint(URL),env 可选
+ *  - STDIO 模式: 必填 command + args,env 可选(子进程环境变量 JSON)
+ *  - SSE/HTTP:   必填 endpoint(URL),env 可选(HTTP 请求头 JSON,如 {"Authorization":"Bearer xxx"})
  *  - env 字段加密存储,展示时整体解密
  *
  * @author ruoyi

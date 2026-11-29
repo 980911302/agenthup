@@ -141,7 +141,7 @@
               <div class="hero__stats">
                 <div class="hero__stat"><b>{{ healthLabel(detail.healthStatus) }}</b><span>健康状态</span></div>
                 <div class="hero__stat"><b>{{ formatTime(detail.healthCheckTime) }}</b><span>上次检查</span></div>
-                <div class="hero__stat"><b>{{ detail.env ? '✓' : '—' }}</b><span>环境变量</span></div>
+                <div class="hero__stat"><b>{{ detail.env ? '✓' : '—' }}</b><span>{{ detail.transport === 'STDIO' ? '环境变量' : '请求头' }}</span></div>
               </div>
             </div>
 
@@ -164,7 +164,7 @@
 
                   <div class="detail-block" v-if="detail.env">
                     <div class="detail-block__title detail-block__title--with-meta">
-                      <span>环境变量</span>
+                      <span>{{ detail.transport === 'STDIO' ? '环境变量' : '请求头 (Headers)' }}</span>
                       <span class="detail-block__meta">
                         <span class="detail-block__len">{{ envKeyCount(detail.env) }} 项</span>
                       </span>
@@ -266,11 +266,19 @@
                   </template>
                 </div>
 
-                <!-- 环境变量 -->
+                <!-- 环境变量 / HTTP 请求头 -->
                 <div class="aform__group">
-                  <el-form-item label="环境变量" prop="env">
-                    <el-input v-model="form.env" type="textarea" :rows="4" placeholder='JSON 对象（加密存储），如 {"API_KEY":"xxx","TOKEN":"yyy"}' class="mono-textarea" />
-                    <span class="aform__hint">密钥/token 放这里，保存时加密入库。留空表示不修改。</span>
+                  <el-form-item :label="form.transport === 'STDIO' ? '环境变量' : '请求头 (Headers)'" prop="env">
+                    <el-input
+                      v-model="form.env"
+                      type="textarea"
+                      :rows="4"
+                      :placeholder="form.transport === 'STDIO' ? STDIO_ENV_PLACEHOLDER : HTTP_HEADER_PLACEHOLDER"
+                      class="mono-textarea"
+                    />
+                    <span class="aform__hint">{{ form.transport === 'STDIO'
+                      ? '子进程环境变量（密钥/token 放这里），保存时加密入库。留空表示不修改。'
+                      : 'HTTP/SSE 请求头（如 Authorization、X-API-Key），保存时加密入库。留空表示不修改。' }}</span>
                   </el-form-item>
                 </div>
 
@@ -319,6 +327,8 @@ const TRANSPORTS = [
   { value: 'HTTP', label: 'HTTP', hint: '请求响应' }
 ]
 const TRANSPORT_EMOJI = { STDIO: '⚙️', SSE: '📡', HTTP: '🌐' }
+const STDIO_ENV_PLACEHOLDER = 'JSON 对象（加密存储），如 {"API_KEY":"xxx","TOKEN":"yyy"}'
+const HTTP_HEADER_PLACEHOLDER = 'JSON 对象（加密存储），如 {"Authorization":"Bearer xxx"}'
 const HEALTH_EMOJI = { '0': '⚪', '1': '🟢', '2': '🔴' }
 const HEALTH_LABEL = { '0': '未知', '1': '正常', '2': '异常' }
 

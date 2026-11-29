@@ -101,7 +101,7 @@ class FileToolsTest
         Files.writeString(cwd.resolve(".gitignore"), "skip.txt\n");
         Files.writeString(cwd.resolve("keep.txt"), "needle");
         Files.writeString(cwd.resolve("skip.txt"), "needle");
-        String out = call(tools.grepTool(), "{\"pattern\":\"needle\"}");
+        String out = call(tools.grepTool(), "{\"pattern\":\"needle\",\"glob\":\"*.txt\"}");
         assertTrue(out.contains("keep.txt"), out);
         assertFalse(out.contains("skip.txt"), out);
     }
@@ -111,10 +111,15 @@ class FileToolsTest
     {
         Files.createDirectories(cwd.resolve("src"));
         Files.writeString(cwd.resolve("src/A.java"), "class A {}");
+        Files.writeString(cwd.resolve("Root.java"), "class Root {}");
         Files.writeString(cwd.resolve("README.md"), "x");
-        String out = call(tools.findTool(), "{\"pattern\":\"**/*.java\"}");
-        assertTrue(out.contains("src/A.java") || out.contains("src\\A.java"), out);
-        assertFalse(out.contains("README.md"), out);
+        for (String pattern : List.of("*.java", "**/*.java"))
+        {
+            String out = call(tools.findTool(), "{\"pattern\":\"" + pattern + "\"}");
+            assertTrue(out.contains("Root.java"), out);
+            assertTrue(out.contains("src/A.java") || out.contains("src\\A.java"), out);
+            assertFalse(out.contains("README.md"), out);
+        }
     }
 
     @Test

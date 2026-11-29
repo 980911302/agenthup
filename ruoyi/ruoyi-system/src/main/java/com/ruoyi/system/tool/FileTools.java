@@ -880,8 +880,9 @@ public class FileTools implements PromptMediaAware, AttachmentAware, UiArtifactA
         java.nio.file.PathMatcher matcher = null;
         if (StringUtils.isNotEmpty(glob))
         {
-            String g = glob.contains("/") || glob.contains("**") ? glob : "**/" + glob;
-            matcher = start.getFileSystem().getPathMatcher("glob:" + g);
+            // Java 的 **/ 要求至少一个目录分隔符,工作区搜索也应匹配根目录。
+            String pattern = glob.startsWith("**/") ? "{,**/}" + glob.substring(3) : glob;
+            matcher = start.getFileSystem().getPathMatcher("glob:" + pattern);
         }
         if (Files.isRegularFile(start))
         {
