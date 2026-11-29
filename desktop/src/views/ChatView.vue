@@ -29,6 +29,7 @@ import { confirmDanger, toast } from '@agenthub-cloud/ui'
 import { client, clientTools } from '../lib/chatClient'
 import AppPreviewPanel from '../components/AppPreviewPanel.vue'
 import CloudboxPanel from '../components/CloudboxPanel.vue'
+import { probeCloudboxAvailable } from '../api/cloudbox'
 import { getAppBySession } from '../api/app'
 import { appPreviewRequest } from '../tools/appTools'
 import { useDockResize } from '../composables/useDockResize'
@@ -78,14 +79,22 @@ const workspaceOpen = computed({
 /**
  * 云电脑面板:看云端那台机器当前的浏览器/桌面画面。
  * 与另外两个面板一样互斥 —— 同屏只开一个,侧栏挤压聊天区而不是盖住它。
+ * 默认隐藏入口,仅在探测到云电脑节点已配置可达时展示。
  */
+const cloudAvailable = ref(false)
 const cloudOpen = computed({
-  get: () => rightDock.value === 'cloud',
+  get: () => cloudAvailable.value && rightDock.value === 'cloud',
   set: value => {
-    if (value) rightDock.value = 'cloud'
+    if (value && cloudAvailable.value) rightDock.value = 'cloud'
     else if (rightDock.value === 'cloud') rightDock.value = null
   }
 })
+
+async function checkCloudbox() {
+  const ok = await probeCloudboxAvailable()
+  cloudAvailable.value = ok
+  if (!ok && rightDock.value === 'cloud') rightDock.value = null
+}
 const dock = useDockResize(chatMainRef)
 const dockWidth = computed(() => (dock.width.value || dock.defaultWidth) + 'px')
 
@@ -733,6 +742,7 @@ async function doLogout() {
 }
 
 onMounted(async () => {
+  void checkCloudbox()
   if (!auth.user) {
     try { await auth.fetchUser() } catch (_) {}
   }
@@ -815,9 +825,10 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="chat__stage">
-          <!-- 右侧栏入口:纵向成组排列,靠右垂直居中(避免各自绝对定位互相压住) -->
-          <div class="chat__fabs">
+          <!-- 右侧栏入口:纵向成组排列,靠右垂直居中(避免各自绝对定位互相压住);所有入口都隐藏时整条轨道不占位 -->
+          <div v-if="cloudAvailable || boundApp || turns.length > 0" class="chat__fabs">
             <button
+              v-if="cloudAvailable"
               type="button"
               class="chat__workspace-fab"
               :class="{ 'is-active': cloudOpen }"
@@ -994,7 +1005,7 @@ onBeforeUnmount(() => {
         @close="closeWorkspace"
       />
       <CloudboxPanel
-        v-else-if="rightDock === 'cloud'"
+        v-else-if="rightDock === 'cloud' && cloudAvailable"
         :visible="true"
         @close="cloudOpen = false"
       />

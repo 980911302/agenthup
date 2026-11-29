@@ -6,9 +6,9 @@
  * 属于云节点、不经过后端,用原生 fetch 反而更直接。
  *
  * 开发态走 Vite 代理 `/cloudbox`(见 vite.config.js),同源、无 CORS;
- * 打包态可设 `VITE_CLOUDBOX_BASE=http://10.72.121.114:8091` 直连(云节点已开 CORS)。
+ * 打包态默认走同源代理,内网开发也可用 VITE_CLOUDBOX_BASE 覆盖。
  */
-const BASE = (import.meta.env.VITE_CLOUDBOX_BASE || '/cloudbox').replace(/\/+$/, '')
+const BASE = (import.meta.env?.VITE_CLOUDBOX_BASE || '/cloudbox').replace(/\/+$/, '')
 
 /** 面板顶部状态:浏览器是否在线、当前页面、分辨率 */
 export async function getCloudboxState() {
@@ -21,6 +21,35 @@ export async function getCloudboxState() {
     throw new Error(`状态接口返回 HTTP ${res.status}`)
   }
   return res.json()
+}
+
+/**
+ * 探测云电脑节点是否已配置并可达。
+ *
+ * 未配置时可能出现：前端 nginx 未配 /cloudbox/ 落入 SPA 回退(text/html)、
+ * 代理目标未启动/不可达(404/502/503/504 或超时)。
+ * 仅在规定时间内返回 200 JSON 且结构含 browser/window/desktop 字段时视为已配置。
+ */
+export async function probeCloudboxAvailable(timeoutMs = 2500) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
+  try {
+    const res = await fetch(`${BASE}/live/state`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: controller?.signal
+    })
+    if (!res.ok) return false
+    const contentType = res.headers.get('content-type') || ''
+    if (!contentType.toLowerCase().includes('application/json')) return false
+    const data = await res.json()
+    return !!(data && typeof data === 'object' && ('browser' in data || 'window' in data || 'desktop' in data))
+  } catch {
+    return false
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
 }
 
 /**
