@@ -23,7 +23,7 @@ values (
   'HTTP',
   null,
   null,
-  -- 本地演示用 localhost;部署到云主机时改成该节点地址(如 ZeroTier 10.72.121.114:8091)
+  -- 本地演示用 localhost;内网节点接入使用 ai_cloudbox_exec_on_node.sql。
   'http://localhost:8091/mcp',
   null,
   '0',

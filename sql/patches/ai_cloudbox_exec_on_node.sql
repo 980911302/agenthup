@@ -1,5 +1,5 @@
 -- ============================================================================
--- 把「执行型工具」整体搬到云电脑节点(可选)
+-- 把浏览器、桌面和执行型工具接入同一台云电脑
 --
 -- 目标:agent 的 bash / 文件 / 截图与云浏览器跑在同一台机器上,于是
 --   - 它写的网页可以直接用 vmNavigate 打开 file:///data/workspace/... 自检;
@@ -9,22 +9,29 @@
 -- 前置:节点上 tool-mcp-server 已启动(见 ai/cloudbox-server/deploy/README.md)。
 -- ============================================================================
 
--- 1) 指向云电脑上的 tool-mcp-server,并确保这一行是"启用且未删除"。
---    ⚠️ del_flag 必须是 '0':软删除时光改 status 不会被 connectAll 选中,
---       症状是启动日志「启用数量」少一个、ai_tool 里那 8 个工具仍是本地 tool_type=1。
-update ai_mcp_server
-   set endpoint = 'http://10.72.121.114:8090/mcp',
-       status   = '0',
-       del_flag = '0',
-       remark   = '云电脑上的内置执行工具(bash/文件/截图)+ /ws 工作区端点'
- where server_code = 'builtin-exec-server';
+-- 1) 新装创建两行,已有记录则更新连接地址并复活软删除记录,保留工具关联的 ID。
+set @cloudbox_origin = coalesce(@cloudbox_origin, 'http://10.72.121.4:8091');
+set @workspace_origin = coalesce(@workspace_origin, 'http://10.72.121.4:8090');
 
--- 若节点地址不同,改上面的 endpoint;若该行不存在,用 ai_mcp_tool_server_demo.sql 的
--- insert 模板建一行(server_code 必须仍是 'builtin-exec-server')。
+insert into ai_mcp_server (server_name, server_code, transport, endpoint, status, del_flag, remark)
+values
+  ('云电脑-浏览器与桌面', 'cloudbox-server', 'HTTP',
+   concat(@cloudbox_origin, '/mcp'), '0', '0', '云电脑上的浏览器和桌面工具'),
+  ('云电脑-执行与工作区', 'builtin-exec-server', 'HTTP',
+   concat(@workspace_origin, '/mcp'), '0', '0', '云电脑上的命令、文件和截图工具及工作区接口')
+on duplicate key update
+  transport = 'HTTP',
+  endpoint = case server_code
+    when 'cloudbox-server' then concat(@cloudbox_origin, '/mcp')
+    else concat(@workspace_origin, '/mcp')
+  end,
+  status = '0',
+  del_flag = '0',
+  update_time = current_timestamp;
 
 -- 2) 主应用配置(application-ai.yml 或容器 env,三选一,取值必须一致):
 --    ruoyi.ai.tool.exec-tools-mode: mcp
---    ruoyi.ai.tool.remote-workspace-base-url: http://10.72.121.114:8090
+--    ruoyi.ai.tool.remote-workspace-base-url: http://10.72.121.4:8090
 --    ruoyi.ai.tool.mcp-request-timeout-ms: 600000
 --
 --    第三条不能省:远端 bash 上限 600s,而主应用 MCP client 默认 60s ——
@@ -32,7 +39,7 @@ update ai_mcp_server
 --
 --    容器部署时用环境变量(UPPER_SNAKE):
 --      RUOYI_AI_TOOL_EXEC_TOOLS_MODE=mcp
---      RUOYI_AI_TOOL_REMOTE_WORKSPACE_BASE_URL=http://10.72.121.114:8090
+--      RUOYI_AI_TOOL_REMOTE_WORKSPACE_BASE_URL=http://10.72.121.4:8090
 --      RUOYI_AI_TOOL_MCP_REQUEST_TIMEOUT_MS=600000
 
 -- 3) 重启主应用后核对(应看到 8 个工具 tool_type=2):

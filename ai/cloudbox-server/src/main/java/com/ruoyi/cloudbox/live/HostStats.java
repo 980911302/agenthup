@@ -32,9 +32,10 @@ public final class HostStats
 {
     private static final Logger log = LoggerFactory.getLogger(HostStats.class);
 
-    /** 两次采样的最小间隔:短于它就直接回上次的结果,避免面板连点把 CPU 算成噪声 */
+    /** 多个面板同时轮询时,共享采样结果以保留速率指标的时间差。 */
     private static final long MIN_SAMPLE_INTERVAL_MS = 300;
 
+    private Map<String, Object> lastSample;
     private long lastCpuTotal = -1;
     private long lastCpuIdle = -1;
     private long lastNetRx = -1;
@@ -51,6 +52,11 @@ public final class HostStats
      */
     public synchronized Map<String, Object> sample()
     {
+        long now = System.currentTimeMillis();
+        if (lastSample != null && now >= lastSampleAt && now - lastSampleAt < MIN_SAMPLE_INTERVAL_MS)
+        {
+            return lastSample;
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         Path procStat = Paths.get("/proc/stat");
         if (!Files.isReadable(procStat))
@@ -59,7 +65,6 @@ public final class HostStats
             return out;
         }
         out.put("supported", true);
-        long now = System.currentTimeMillis();
 
         Map<String, Object> host = new LinkedHashMap<>();
         host.put("name", hostname());
@@ -73,8 +78,7 @@ public final class HostStats
         long[] cpu = readCpuTicks();
         if (cpu != null)
         {
-            boolean due = lastCpuTotal >= 0 && now - lastSampleAt >= MIN_SAMPLE_INTERVAL_MS;
-            if (due)
+            if (lastCpuTotal >= 0)
             {
                 long totalDelta = cpu[0] - lastCpuTotal;
                 long idleDelta = cpu[1] - lastCpuIdle;
@@ -159,6 +163,7 @@ public final class HostStats
 
         lastSampleAt = now;
         out.put("collectedAt", now);
+        lastSample = out;
         return out;
     }
 
@@ -177,8 +182,8 @@ public final class HostStats
                 String[] parts = line.trim().split("\\s+");
                 long total = 0;
                 long idle = 0;
-                // 跳过 cpu 标签;user nice system idle iowait irq softirq steal ...
-                for (int i = 1; i < parts.length; i++)
+                // guest 和 guest_nice 已包含在 user 和 nice 中。
+                for (int i = 1; i < Math.min(parts.length, 9); i++)
                 {
                     long value = Long.parseLong(parts[i]);
                     total += value;

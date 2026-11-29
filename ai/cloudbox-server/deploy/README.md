@@ -44,6 +44,11 @@ ssh <node> 'sudo mv /tmp/*.service /etc/systemd/system/ && \
             sudo systemctl enable --now cloudbox-xvfb tool-mcp-server cloudbox-server cloudbox-chromium'
 ```
 
+通过 ZeroTier 接入时，在节点的 `/etc/agenthub/cloudbox.env` 设置
+`SERVER_ADDRESS=10.72.121.4`（按节点实际 IP 调整），然后启动或重启两个 MCP 服务。
+两个服务会在该内网地址监听，Chromium 调试端口继续使用本机回环地址。
+Instabox 已提供 X11 `:1` 时，直接使用该显示，跳过 `cloudbox-xvfb` 单元。
+
 ## 把虚拟屏撑到窗口大小(面板「窗口」档的前提)
 
 `/live/screen?source=window` 截的是浏览器窗口,而 Xvnc 给的虚拟屏默认往往比窗口小
@@ -69,13 +74,16 @@ ssh <node> 'sudo mkdir -p /etc/systemd/system/cloudbox-chromium.service.d && \
 ```bash
 curl -s http://<node>:8090/mcp -o /dev/null -w '%{http_code}\n'   # 400 正常(无会话的裸 POST)
 curl -s http://<node>:8091/live/state                              # {"browser":{"online":true,...}}
+curl -s http://<node>:8091/live/system                             # CPU、内存、磁盘、负载、网速、在线时长
 curl -s http://<node>:9222/json/version | head -3                  # 有 webSocketDebuggerUrl
 curl -s 'http://<node>:8090/ws/tree?workspaceKey=_shared'          # 工作区目录树
 ```
 
 ## 接到主应用
 
-`ai_mcp_server` 两条记录(完整 SQL 见 `sql/patches/ai_cloudbox_server_demo.sql`):
+`sql/patches/ai_cloudbox_exec_on_node.sql` 新建或更新两条 `ai_mcp_server` 记录，默认使用
+`10.72.121.4`。部署到其他节点时，可在同一 SQL 会话中先设置
+`@cloudbox_origin` 和 `@workspace_origin`。
 
 | server_code | endpoint | 说明 |
 |---|---|---|

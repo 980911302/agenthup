@@ -11,7 +11,7 @@ const backend = process.env.BACKEND_ORIGIN || 'http://localhost:8080'
  * 且地址会写死在前端代码里;代理之后同源,换节点只改这一行(或用 CLOUDBOX_ORIGIN 覆盖)。
  * 打包态若要直连,设 VITE_CLOUDBOX_BASE=http://<节点>:8091(云节点已开 CORS)。
  */
-const cloudbox = process.env.CLOUDBOX_ORIGIN || 'http://10.72.121.114:8091'
+const cloudbox = process.env.CLOUDBOX_ORIGIN || 'http://10.72.121.4:8091'
 const proxy = {
   '/dev-api': {
     target: backend,
@@ -24,7 +24,7 @@ const proxy = {
       })
     }
   },
-  '/cloudbox': {
+  '/cloudbox/live': {
     target: cloudbox,
     changeOrigin: true,
     rewrite: (p) => p.replace(/^\/cloudbox/, ''),

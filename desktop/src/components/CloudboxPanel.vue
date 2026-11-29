@@ -1171,13 +1171,13 @@ onBeforeUnmount(() => {
           <div class="cloudbox__stats-net">
             <div class="cloudbox__stat">
               <span class="cloudbox__stat-label">↑ 上行</span>
-              <span class="cloudbox__stat-value is-up">{{ formatRate(stats.network?.rxBytesPerSec) }}</span>
-              <span class="cloudbox__stat-sub">出站 {{ formatBytes(stats.network?.rxBytesTotal) }}</span>
+              <span class="cloudbox__stat-value is-up">{{ formatRate(stats.network?.txBytesPerSec) }}</span>
+              <span class="cloudbox__stat-sub">出站 {{ formatBytes(stats.network?.txBytesTotal) }}</span>
             </div>
             <div class="cloudbox__stat">
               <span class="cloudbox__stat-label">↓ 下行</span>
-              <span class="cloudbox__stat-value is-down">{{ formatRate(stats.network?.txBytesPerSec) }}</span>
-              <span class="cloudbox__stat-sub">入站 {{ formatBytes(stats.network?.txBytesTotal) }}</span>
+              <span class="cloudbox__stat-value is-down">{{ formatRate(stats.network?.rxBytesPerSec) }}</span>
+              <span class="cloudbox__stat-sub">入站 {{ formatBytes(stats.network?.rxBytesTotal) }}</span>
             </div>
             <div class="cloudbox__stat">
               <span class="cloudbox__stat-label">在线</span>

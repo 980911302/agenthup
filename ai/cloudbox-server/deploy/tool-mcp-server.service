@@ -6,7 +6,7 @@
 #   ruoyi.ai.tool.exec-tools-mode 设为 mcp
 # 让本地不再重复注册同名的 bash/文件工具(否则 tool_code 唯一键会互相覆盖)。
 Description=Builtin exec tools MCP server (bash / files / workspace)
-After=network-online.target
+After=network-online.target zerotier-one.service
 Wants=network-online.target
 
 [Service]
@@ -15,6 +15,7 @@ User=user
 Group=user
 Environment=TOOL_SERVER_WORKSPACE_ROOT=/data/workspace
 Environment=HOME=/data/home
+EnvironmentFile=-/etc/agenthub/cloudbox.env
 ExecStart=/usr/bin/java -Xms128m -Xmx512m -jar /data/home/tool-mcp-server.jar
 Restart=always
 RestartSec=3

@@ -59,7 +59,7 @@ ruoyi:
       screenshot-enabled: ${RUOYI_AI_TOOL_SCREENSHOT_ENABLED:true}
       # 远端执行工具 MCP server 的 HTTP 起源(mode=mcp 时工作区抽屉经它代理读写,
       # 与工具调用按同一 workspaceKey 隔离)。留空 = 抽屉仍读主应用本地工作区。
-      remote-workspace-base-url: http://192.168.0.108:8090
+      remote-workspace-base-url: ${RUOYI_AI_TOOL_REMOTE_WORKSPACE_BASE_URL:http://10.72.121.4:8090}
       # 排查 KV-cache 命中异常用:打印 systemPrompt 与每个工具定义的 hash。
       # 开两个新会话对比日志,第一个对不上的就是让前缀分叉的那一项。
       # 不用日志级别控制 —— logback.xml 写死了 com.ruoyi=info,会覆盖 yml 的 debug。

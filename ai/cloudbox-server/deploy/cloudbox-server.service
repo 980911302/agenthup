@@ -4,7 +4,7 @@
 # 装在云主机上,与 tool-mcp-server 同机、同 workspace-root。
 # 主应用侧只需要一条 ai_mcp_server 记录指向 http://<node>:8091/mcp。
 Description=Cloudbox MCP server (browser + desktop tools for agents)
-After=network-online.target
+After=network-online.target zerotier-one.service
 Wants=network-online.target
 
 [Service]
@@ -16,6 +16,7 @@ Environment=CLOUDBOX_CDP_URL=http://127.0.0.1:9222
 Environment=CLOUDBOX_DISPLAY=:1
 Environment=DISPLAY=:1
 Environment=HOME=/data/home
+EnvironmentFile=-/etc/agenthub/cloudbox.env
 ExecStart=/usr/bin/java -Xms128m -Xmx512m -jar /data/home/cloudbox-server.jar
 Restart=always
 RestartSec=3
